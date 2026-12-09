@@ -511,6 +511,8 @@ Without real anomalies between `24 * alpha` and `24 * (alpha + max_excluded_shar
 
 Once a junction is warm, the published 95 % interval of the forecast is `expected ± q95 * max(expected, scale_floor)`, where `q95` is the conformal 95 % quantile of the calibration scores, instead of the constant standard deviation. The detector state lives in memory: after a restart every junction starts with the old rule again.
 
+The defaults (`alpha` = 0.01, `window` = 720 hours, `scale_floor` = 5 vehicles) were chosen on March-May 2017 and checked on June 2017 by replaying the data set through the real pipeline with injected anomalies: `AI/Evaluation/ANOMALY_REPORT.md` (`python -m AI.Evaluation.traffic_anomaly_evaluation --data-path <traffic.csv>`). In that one test month the conformal detector found injected anomalies about as often as the old rule (no difference that stands out from the variation between seeds), raised fewer false alarms (0.20 instead of 0.28 per junction and day) and its 95 % interval covered 97 % of the readings instead of 73 %. With `alpha` = 0.01 between 0.24 and 0.48 readings per junction and day are expected to have `p <= alpha` when nothing is wrong; 0.21 were measured.
+
 Settings live in `AI/Domain/Resources/Configs/traffic/inference_config.json` (`anomaly` section; `"method": "zscore"` switches the conformal test off). `junction_locations` in the same file gives every forecast its `junctionLocation`. The Decision Service turns the signals into `TRAFFIC_ANOMALY_SURGE`, `TRAFFIC_ANOMALY_DROP` and `TRAFFIC_CONGESTION_EXPECTED` alerts; expected congestion is alerted once when it starts.
 
 ```json

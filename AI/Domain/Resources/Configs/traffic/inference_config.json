@@ -19,7 +19,7 @@
     "method": "conformal",
     "alpha": 0.01,
     "window": 720,
-    "scale_floor": 10,
+    "scale_floor": 5,
     "max_consecutive_excluded": 6,
     "z_threshold": 3.0,
     "min_relative_deviation": 0.5,

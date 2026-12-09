@@ -86,7 +86,7 @@ class TrafficAnomalyDetector:
             alpha=0.01,
             window=720,
             min_calibration=None,
-            scale_floor=10.0,
+            scale_floor=5.0,
             max_consecutive_excluded=6,
             max_excluded_share=None,
     ):
