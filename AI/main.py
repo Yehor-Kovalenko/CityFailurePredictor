@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 
 import logging
 from AI.Domain.Algorithms.VRPTW import InfeasibleInstanceError
-from AI.Domain.Algorithms.traffic_anomaly import TrafficAnomalyDetector
+from AI.Domain.Algorithms.traffic_anomaly import build_traffic_detector
 from AI.Orchestration.kafka_config_loader import KafkaConfigLoader
 from AI.Orchestration.kafka_consumer import ElectricityReadingKafkaConsumer, TrafficReadingKafkaConsumer
 from AI.Orchestration.kafka_prediction_producer import PredictionKafkaProducer
@@ -60,7 +60,7 @@ traffic_kafka_config = KafkaConfigLoader.load(KAFKA_CONFIG_PATH, stream="traffic
 traffic_pipeline = TrafficPredictionPipeline(
     traffic_service=request_manager.traffic_anomaly_service,
     producer=PredictionKafkaProducer(traffic_kafka_config),
-    detector=TrafficAnomalyDetector(**request_manager.traffic_anomaly_service.config.get("anomaly", {})),
+    detector=build_traffic_detector(request_manager.traffic_anomaly_service.config.get("anomaly")),
 )
 
 consumer_failed = threading.Event()

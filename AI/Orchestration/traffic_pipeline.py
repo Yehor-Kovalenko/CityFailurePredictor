@@ -1,5 +1,6 @@
 import logging
 import math
+import threading
 from datetime import timedelta
 
 from AI.Domain.Algorithms.traffic_anomaly import ObservationAssessment, TrafficAnomalyDetector
@@ -28,6 +29,10 @@ class TrafficPredictionPipeline:
 
         # junction id -> forecast made for the next expected reading
         self._forecasts: dict[str, dict] = {}
+
+        # What other threads may read (see latest_forecasts)
+        self._latest: dict[str, dict] = {}
+        self._latest_lock = threading.Lock()
 
     def handle(self, request) -> None:
         reading = request.data
@@ -90,6 +95,16 @@ class TrafficPredictionPipeline:
             "made_after_anomaly": observation["anomalyType"] if observation else None,
         }
 
+        threshold = congestion["threshold"]
+
+        with self._latest_lock:
+            self._latest[junction_id] = {
+                "target_timestamp": result["target_timestamp"],
+                "predicted_vehicles": predicted,
+                "congestion_threshold": threshold,
+                "congestion_ratio": predicted / threshold if threshold else None,
+            }
+
         logger.info(
             "Traffic prediction published junction_id=%s predicted=%.1f congestion=%s anomaly=%s",
             junction_id,
@@ -97,6 +112,16 @@ class TrafficPredictionPipeline:
             congestion["expected"],
             observation["anomalyType"] if observation else None,
         )
+
+    def latest_forecasts(self) -> dict[str, dict]:
+        """
+        Latest published forecast per junction id: target_timestamp,
+        predicted_vehicles, congestion_threshold and congestion_ratio
+        (predicted / threshold, None without a threshold). Returns a copy and is
+        safe to call from another thread, e.g. a request handler.
+        """
+        with self._latest_lock:
+            return {junction_id: dict(forecast) for junction_id, forecast in self._latest.items()}
 
     def _assess_observation(self, reading) -> dict | None:
         forecast = self._forecasts.get(reading.junction_id)
