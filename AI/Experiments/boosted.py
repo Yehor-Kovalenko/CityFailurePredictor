@@ -6,7 +6,9 @@ from pathlib import Path
 
 import numpy as np
 from xgboost import XGBRegressor
+from xgboost.callback import TrainingCallback
 
+from AI.Experiments import MAX_THREADS
 from AI.Experiments.data import Panel, Rows, seen_mask
 from AI.Experiments.features import (
     TARGET_MODES,
@@ -40,6 +42,27 @@ RICH_FEATURES = {
 
 OBJECTIVES = {"squared": "reg:squarederror", "absolute": "reg:absoluteerror"}
 
+# Wall-clock cap of one fit; early stopping on the validation split usually ends it sooner.
+TIME_BUDGET_S = 300.0
+
+
+class TimeBudget(TrainingCallback):
+    """Stops boosting once the budget is spent; the best validation round so far is kept."""
+
+    def __init__(self, seconds: float):
+        super().__init__()
+        self.seconds = seconds
+        self.started = None
+        self.spent = False
+
+    def after_iteration(self, model, epoch, evals_log) -> bool:
+        if self.started is None:
+            self.started = time.perf_counter()
+
+        self.spent = time.perf_counter() - self.started > self.seconds
+
+        return self.spent
+
 
 def rich_spec(task_name: str, target: str, horizon: int = 1) -> TabularSpec:
     features = RICH_FEATURES[task_name]
@@ -72,7 +95,9 @@ def fit_predict_boosted(
     splits=("val",),
     train_entities=None,
     early_stopping: bool = True,
-    n_jobs: int = 4,
+    n_jobs: int = MAX_THREADS,
+    device: str = "cpu",
+    time_budget_s: float = TIME_BUDGET_S,
 ):
     """
     Trains on the training rows, stops on the validation rows of seen entities and returns
@@ -90,6 +115,7 @@ def fit_predict_boosted(
 
     val = rows.val[seen_mask(panel, rows.val, rows.seen_entities)]
 
+    budget = TimeBudget(time_budget_s)
     model = XGBRegressor(
         n_estimators=3000 if early_stopping else 500,
         learning_rate=0.05,
@@ -98,10 +124,12 @@ def fit_predict_boosted(
         colsample_bytree=0.8,
         objective=OBJECTIVES[objective],
         tree_method="hist",
+        device=device,
         random_state=seed,
         n_jobs=n_jobs,
         early_stopping_rounds=50 if early_stopping else None,
         eval_metric="mae" if objective == "absolute" else "rmse",
+        callbacks=[budget] if early_stopping else None,
     )
 
     started = time.perf_counter()
@@ -115,12 +143,17 @@ def fit_predict_boosted(
     model.fit(X[train], target[train], **fit_args)
     seconds = time.perf_counter() - started
 
+    # Trained on the GPU when there is one, always used from the CPU like the service would.
+    model.set_params(device="cpu")
+
     predictions = {
         split: decode_prediction(model.predict(X[rows.of(split)]), last[rows.of(split)], level[rows.of(split)], spec.target)
         for split in splits
     }
 
-    trees = int(model.best_iteration + 1) if early_stopping else int(model.n_estimators)
+    # Without a recorded best round (no early stopping, or stopped before the first check) all trees count.
+    best = getattr(model, "best_iteration", None)
+    trees = model.get_booster().num_boosted_rounds() if best is None else int(best + 1)
 
     return {
         "predictions": predictions,
@@ -129,6 +162,7 @@ def fit_predict_boosted(
         "parameters": _node_count(model),
         "latency_ms": _single_row_latency(model, X[train[:1]]),
         "train_rows": int(len(train)),
+        "notes": {"trained_on": device, "stopped_by": "time budget" if budget.spent else "early stopping or tree limit"},
     }
 
 
@@ -168,6 +202,7 @@ def predict_shipped(panel: Panel, rows: Rows, splits=("val",)):
 
     model = XGBoostModel()
     model.load(str(weights_path))
+    model.model.set_params(n_jobs=MAX_THREADS)
 
     X, names = tabular_features(panel, SHIPPED_SPECS[task_name])
 
@@ -202,6 +237,7 @@ def fit_predict_rich(context, config, seed, splits=("val",)):
         seed=seed,
         horizon=context.horizon,
         splits=splits,
+        device=context.device,
     )
 
 

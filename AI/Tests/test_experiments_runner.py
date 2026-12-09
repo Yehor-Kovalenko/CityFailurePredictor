@@ -72,6 +72,16 @@ def test_boosted_model_learns_and_reports_its_cost(context):
     assert out["train_rows"] == len(context.rows.train)
 
 
+def test_boosting_stops_when_the_time_budget_is_spent(context):
+    spec = TabularSpec(recent_lags=(1, 2, 3), target="change")
+
+    out = boosted.fit_predict_boosted(context.panel, context.rows, spec, splits=("val",), time_budget_s=0.0)
+
+    assert out["notes"]["stopped_by"] == "time budget"
+    assert out["size"].startswith("1 trees")
+    assert len(out["predictions"]["val"]) == len(context.rows.val)
+
+
 def test_shipped_recipe_uses_the_shipped_feature_layout(context):
     out = boosted.fit_predict_shipped_style(context, {}, 0, ("val",))
 

@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
+from AI.Experiments import MAX_THREADS
 from AI.Experiments.candidates import CANDIDATES, Context
 from AI.Experiments.data import evaluation_rows, load_electricity, load_traffic, seen_mask
 from AI.Experiments.protocol import TASKS
@@ -56,15 +57,14 @@ def load_context(args) -> Context:
 
 
 def pick_device(requested):
-    if requested:
-        return requested
-
     try:
         import torch
     except ImportError:
-        return "cpu"
+        return requested or "cpu"
 
-    return "cuda" if torch.cuda.is_available() else "cpu"
+    torch.set_num_threads(MAX_THREADS)
+
+    return requested or ("cuda" if torch.cuda.is_available() else "cpu")
 
 
 def run_directory(args) -> Path:
