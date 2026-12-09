@@ -1,4 +1,5 @@
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -294,5 +295,16 @@ def test_service_pipelines_report_to_the_metrics_that_are_served(main_module):
     assert main_module.traffic_pipeline.monitor.stream == "traffic"
     assert main_module.pipeline.monitor.fallback_enabled is False
     assert main_module.traffic_pipeline.monitor.fallback_enabled is False
-    assert main_module.pipeline.monitor._metrics is not None
-    assert main_module.traffic_pipeline.monitor._metrics is not None
+
+    def scored(stream):
+        return float(main_module.metrics().body.decode().split(f'ai_forecast_pairs_total{{stream="{stream}"}} ')[1].split()[0])
+
+    moment = datetime(2001, 1, 1, tzinfo=timezone.utc)
+
+    for stream, monitor in (("electricity", main_module.pipeline.monitor), ("traffic", main_module.traffic_pipeline.monitor)):
+        before = scored(stream)
+        monitor.observe("metrics-test", moment, 1.0, 2.0)
+        monitor.observe("metrics-test", moment + monitor.step, 1.5, None)
+        moment += timedelta(days=1)
+
+        assert scored(stream) == before + 1

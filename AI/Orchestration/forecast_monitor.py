@@ -9,14 +9,21 @@ logger = logging.getLogger(__name__)
 FALLBACK_MODEL_TYPE = "persistence-fallback"
 FALLBACK_MODEL_VERSION = "naive"
 
+# key of a naive forecast under which observe() finds the half-width of its interval
+HALF_WIDTH = "fallback_half_width"
+
 INTERVAL_LEVEL = 0.95
 # half-width of a 95 % interval in standard deviations of a normal distribution
 INTERVAL_Z = 1.96
 
+# An entity whose newest reading is this many windows older than the reading
+# that is being handled has stopped reporting and is forgotten.
+STALE_WINDOWS = 2
+
 
 class _Entity:
     __slots__ = (
-        "last_timestamp", "last_value", "forecast", "fallback",
+        "last_timestamp", "last_value", "forecast", "half_width",
         "model_errors", "naive_errors", "oldest", "ratio",
     )
 
@@ -25,8 +32,8 @@ class _Entity:
         self.last_value = None
         # the model's forecast for the step after last_timestamp
         self.forecast = None
-        # whether the forecast published for that step was the naive one
-        self.fallback = False
+        # half-width of the naive forecast that was published for that step; None when it was the model's
+        self.half_width = None
         self.model_errors = array("d")
         self.naive_errors = array("d")
         self.oldest = 0
@@ -79,16 +86,20 @@ class ForecastMonitor:
     ratio = sum of model errors / sum of naive errors once it has `min_pairs`
     pairs and the naive sum is not zero. The value of the stream is the median
     of the entity ratios, so a few large consumers do not decide it; below 1
-    the model beats the naive forecast.
+    the model beats the naive forecast. An entity that has not reported for
+    STALE_WINDOWS windows is forgotten, so the median is that of the entities
+    that still report and the memory does not grow with those that left.
 
     The fallback is recommended when the stream ratio is above 1 + margin and
     the model is recommended again when it is below 1 - margin; in between
     nothing changes. A decision needs `min_entities` entities with a full
-    window, and the ratio has to stay beyond the bound while every scored
-    entity delivers `hold_windows` more windows of pairs: the ratio of a
-    one-day window swings with the week, and the margin alone let it cross
-    both bounds again and again. Two changes are therefore never closer than
-    the hold.
+    window, and the ratio has to stay beyond the bound for `hold_windows`
+    windows of the stream: the ratio of a one-day window swings with the week,
+    and the margin alone let it cross both bounds again and again. Two changes
+    are therefore never closer than the hold. The hold is counted in steps of
+    the stream (a pair of one of n scored entities is 1/n of a step), not on
+    the clock and not in pairs, so neither a replay that runs fast nor
+    entities that join or leave shorten it.
 
     The fallback is active only when it is also enabled; then the naive
     forecast is published, with a 95 % interval from the entity's own naive
@@ -143,8 +154,9 @@ class ForecastMonitor:
         self._entities: dict[str, _Entity] = {}
         self._ratios = _OrderedRatios()
         self._full_entities = 0
-        # decisions in a row in which the ratio was beyond the bound that would change the recommendation
-        self._beyond_in_a_row = 0
+        self._stale_after = STALE_WINDOWS * self.window * step
+        # steps of the stream for which the ratio has been beyond the bound that would change the recommendation
+        self._beyond_steps = 0.0
 
         # over the pairs that are in the windows now
         self._pairs = 0
@@ -176,31 +188,35 @@ class ForecastMonitor:
             timestamp: datetime,
             value: float,
             model_forecast: float | None,
-            fallback: bool = False,
+            published: dict | None = None,
     ) -> None:
         """
         entity, timestamp, value: the reading; model_forecast: what the model
-        expects one step after it (None when it made no forecast); fallback:
-        whether the forecast published for that step was the naive one.
+        expects one step after it (None when it made no forecast); published:
+        what forecast_to_publish() returned for the reading.
 
         Never raises: the event of the reading is already out, and a failure
         here would make Kafka deliver the reading again.
         """
         try:
-            self._observe(entity, timestamp, float(value), model_forecast, fallback)
+            self._observe(entity, timestamp, float(value), model_forecast, (published or {}).get(HALF_WIDTH))
         except Exception:
             logger.exception("Forecast monitor failed stream=%s entity=%s", self.stream, entity)
 
-    def _observe(self, entity, timestamp, value, model_forecast, fallback) -> None:
+    def _observe(self, entity, timestamp, value, model_forecast, half_width) -> None:
         if not math.isfinite(value):
             return
 
-        state = self._entities.get(entity)
+        state = self._entities.pop(entity, None)
 
         if state is None:
-            state = self._entities[entity] = _Entity()
+            state = _Entity()
         elif timestamp <= state.last_timestamp:
+            self._entities[entity] = state
             return
+
+        # the entity with the newest reading is the last one in the dict
+        self._entities[entity] = state
 
         pair = None
 
@@ -211,14 +227,36 @@ class ForecastMonitor:
         # can never be scored a second time.
         state.last_timestamp = timestamp
         state.last_value = value
-        state.fallback = bool(fallback)
+        state.half_width = half_width
         state.forecast = None
 
         if model_forecast is not None and math.isfinite(model_forecast):
             state.forecast = float(model_forecast)
 
-        if pair is not None:
+        forgotten = self._forget_stale(timestamp)
+
+        if pair is not None and math.isfinite(pair[0]) and math.isfinite(pair[1]):
             self._record(state, *pair)
+        elif forgotten:
+            self._publish()
+
+    def _forget_stale(self, timestamp) -> bool:
+        forgotten = False
+
+        while True:
+            entity, state = next(iter(self._entities.items()))
+
+            if timestamp - state.last_timestamp <= self._stale_after:
+                return forgotten
+
+            del self._entities[entity]
+            forgotten = True
+
+            self._full_entities -= state.ratio is not None and len(state.model_errors) == self.window
+            self._ratios.replace(state.ratio, None)
+            self._pairs -= len(state.model_errors)
+            self._model_error_sum -= sum(state.model_errors)
+            self._naive_error_sum -= sum(state.naive_errors)
 
     def _record(self, state: _Entity, model_error: float, naive_error: float) -> None:
         was_complete = state.ratio is not None and len(state.model_errors) == self.window
@@ -244,13 +282,16 @@ class ForecastMonitor:
         if len(state.model_errors) >= self.min_pairs and naive_sum > 0:
             ratio = sum(state.model_errors) / naive_sum
 
+            if not math.isfinite(ratio):
+                ratio = None
+
         self._ratios.replace(state.ratio, ratio)
         state.ratio = ratio
 
         is_complete = ratio is not None and len(state.model_errors) == self.window
         self._full_entities += is_complete - was_complete
 
-        self._decide()
+        self._decide(scored=ratio is not None)
 
         if self._metrics is not None:
             self._metrics.pair_recorded()
@@ -280,50 +321,47 @@ class ForecastMonitor:
     def fallback_active(self) -> bool:
         return self.fallback_enabled and self.recommended
 
-    def fallback_for(self, entity: str, timestamp: datetime) -> bool:
+    def forecast_to_publish(self, entity: str, timestamp: datetime, value: float, model_result: dict) -> dict:
         """
-        Whether the forecast made from the reading (entity, timestamp) is the
-        naive one. The same reading again (redelivery) gets what it got the
-        first time, also when the stream has switched since.
+        What is published for the step after the reading: `model_result`
+        itself, or the naive forecast while the fallback is active and an
+        interval can be given for it. The same reading again (redelivery) gets
+        the forecaster and the interval it got the first time, also when the
+        stream has switched or the entity's errors have changed since.
         """
         if not self.fallback_enabled:
-            return False
+            return model_result
 
         state = self._entities.get(entity)
 
         if state is not None and state.last_timestamp == timestamp:
-            return state.fallback
+            if state.half_width is None:
+                return model_result
 
-        return self.recommended
+            return self._naive_result(value, model_result, state.half_width)
 
-    def forecast_to_publish(self, entity: str, timestamp: datetime, value: float, model_result: dict) -> dict:
-        """
-        What is published for the step after the reading: `model_result`
-        itself, or the naive forecast while the fallback applies to the
-        reading and an interval can be given for it.
-        """
-        if not self.fallback_for(entity, timestamp):
+        if not self.recommended:
             return model_result
 
         return self.naive_forecast(entity, value, model_result) or model_result
 
-    def _decide(self) -> None:
+    def _decide(self, scored: bool) -> None:
         ratio = self._ratios.median()
 
         enough = ratio is not None and self._full_entities >= self.min_entities
 
         if not enough or not (ratio < 1 - self.margin if self.recommended else ratio > 1 + self.margin):
-            self._beyond_in_a_row = 0
+            self._beyond_steps = 0.0
             return
 
-        self._beyond_in_a_row += 1
+        if scored:
+            self._beyond_steps += 1 / len(self._ratios)
 
-        # one decision per pair: so many pairs are `hold_windows` windows of every scored entity
-        if self._beyond_in_a_row < self.hold_windows * self.window * len(self._ratios):
+        if self._beyond_steps < self.hold_windows * self.window - 1e-9:
             return
 
         self.recommended = not self.recommended
-        self._beyond_in_a_row = 0
+        self._beyond_steps = 0.0
 
         logger.warning(
             "Forecast fallback %s stream=%s error_ratio=%.3f entities=%s fallback_enabled=%s: publishing the %s forecast",
@@ -364,6 +402,10 @@ class ForecastMonitor:
         if half_width is None:
             return None
 
+        return self._naive_result(value, model_result, half_width)
+
+    @staticmethod
+    def _naive_result(value: float, model_result: dict, half_width: float) -> dict:
         value = float(value)
 
         return {
@@ -371,9 +413,10 @@ class ForecastMonitor:
             "model_type": FALLBACK_MODEL_TYPE,
             "model_version": FALLBACK_MODEL_VERSION,
             "next_prediction": value,
+            HALF_WIDTH: half_width,
             "uncertainty": {
                 "mean": value,
-                "std": _finite(uncertainty.get("std")) or half_width / INTERVAL_Z,
+                "std": _finite((model_result.get("uncertainty") or {}).get("std")) or half_width / INTERVAL_Z,
                 "lower_95": value - half_width,
                 "upper_95": value + half_width,
             },

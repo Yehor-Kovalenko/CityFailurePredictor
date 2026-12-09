@@ -14,6 +14,15 @@ T0 = datetime(2017, 3, 6, tzinfo=timezone.utc)
 HOUR = timedelta(hours=1)
 
 
+MODEL_RESULT = {
+    "model_type": "xgboost",
+    "model_version": "v1",
+    "target_timestamp": T0 + HOUR,
+    "next_prediction": 40.0,
+    "uncertainty": {"mean": 40.0, "std": 2.0, "lower_95": 36.0, "upper_95": 44.0},
+}
+
+
 def monitor(**settings):
     settings = {"window": 4, "min_pairs": 2, "min_entities": 1, "hold_windows": 0, **settings}
     return ForecastMonitor("traffic", HOUR, **settings)
@@ -179,6 +188,50 @@ def test_entity_with_too_few_pairs_or_a_perfect_naive_forecast_has_no_ratio():
     assert snapshot["model_mae"] == pytest.approx((2 * 9.0 + 4 * 1.0) / 6)
 
 
+def test_entity_that_stopped_reporting_is_forgotten_after_two_windows():
+    m = monitor(window=4)
+
+    steady(m, "gone", model_error=9.0, naive_error=1.0, pairs=4)
+    steady(m, "live", model_error=1.0, naive_error=2.0, pairs=4)
+
+    assert m.snapshot()["entities_scored"] == 2
+    assert m.snapshot()["error_ratio"] == pytest.approx((9.0 + 0.5) / 2)
+
+    # "live" goes on; its reading 8 hours after the last one of "gone" is still within two windows
+    value = 108.0
+    for step in range(5, 13):
+        value += 2.0
+        m.observe("live", T0 + step * HOUR, value, value + 2.0 + 1.0)
+
+    assert m.snapshot()["entities_scored"] == 2
+
+    m.observe("live", T0 + 13 * HOUR, value + 2.0, None)
+
+    snapshot = m.snapshot()
+    assert snapshot["entities_scored"] == 1
+    assert snapshot["error_ratio"] == pytest.approx(0.5)
+    assert snapshot["model_mae"] == pytest.approx(1.0) and snapshot["naive_mae"] == pytest.approx(2.0)
+    assert list(m._entities) == ["live"]
+    assert m._full_entities == 1
+
+    # when it comes back it starts from nothing, and an older reading of it forgets nobody
+    m.observe("gone", T0 + 4 * HOUR, 104.0, 105.0)
+    m.observe("gone", T0 + 14 * HOUR, 50.0, 51.0)
+
+    assert m.snapshot()["entities_scored"] == 1 and m.pairs_total == 17
+    assert list(m._entities) == ["live", "gone"]
+
+
+def test_errors_that_are_not_finite_are_not_scored():
+    m = monitor()
+
+    feed(m, "1", [(1e308, 1e308), (-1e308, None), (2.0, 2.0), (3.0, None)])
+
+    snapshot = m.snapshot()
+    assert m.pairs_total == 1
+    assert snapshot["model_mae"] == 1.0 and snapshot["naive_mae"] == 1.0
+
+
 def test_state_of_one_entity_is_small_and_does_not_grow():
     m = monitor(window=48, min_pairs=24)
 
@@ -320,16 +373,27 @@ def test_hold_is_counted_in_windows_of_every_scored_entity():
         for entity in ("1", "2"):
             m.observe(entity, T0 + step * HOUR, 100.0 + step, 100.0 + step + 1.0 + 3.0)
 
-    # two entities: 3 windows * 2 pairs * 2 entities = 12 decisions in a row, not the 6 of one
-    # entity; the first pair of each gave no ratio, so 12 pairs were 10 decisions
+    # 3 windows * 2 pairs = 6 steps of the stream, however many entities deliver a pair per
+    # step: twelve pairs of two entities are not yet six steps (one entity alone: reading 7)
     assert m.pairs_total == 12 and m.snapshot()["entities_scored"] == 2
     assert m.recommended is False
 
     m.observe("1", T0 + 7 * HOUR, 107.0, None)
+    assert m.recommended is True
+
+
+def test_pairs_of_entities_without_a_ratio_do_not_shorten_the_hold():
+    m = monitor(window=2, hold_windows=3)
+
+    pairs(m, "1", [3.0] * 4)
     assert m.recommended is False
 
-    m.observe("2", T0 + 7 * HOUR, 107.0, None)
-    assert m.recommended is True
+    # a crowd of new entities, one pair each: not enough for a ratio of their own
+    for number in range(50):
+        pairs(m, f"new-{number}", [3.0], start=3)
+
+    assert m.pairs_total == 54 and m.snapshot()["entities_scored"] == 1
+    assert m.recommended is False
 
 
 def test_two_changes_are_never_closer_than_the_hold_however_the_ratio_jumps():
@@ -377,39 +441,39 @@ def test_fallback_is_active_only_when_it_is_enabled():
     assert off.fallback_active is False and on.fallback_active is True
     assert off.snapshot()["fallback_recommended"] == 1 and off.snapshot()["fallback_active"] == 0
     assert on.snapshot()["fallback_active"] == 1
-    assert off.fallback_for("1", T0 + 9 * HOUR) is False
-    assert on.fallback_for("1", T0 + 9 * HOUR) is True
+    assert off.forecast_to_publish("1", T0 + 9 * HOUR, 5.0, MODEL_RESULT) is MODEL_RESULT
+    assert on.forecast_to_publish("1", T0 + 9 * HOUR, 5.0, MODEL_RESULT)["model_type"] == FALLBACK_MODEL_TYPE
 
 
-def test_the_same_reading_again_gets_the_forecaster_it_got_the_first_time():
+def test_the_same_reading_again_gets_the_forecast_it_got_the_first_time():
     m = monitor(fallback_enabled=True)
 
     # the reading at hour 4 is forecast by the model, and only then the fallback starts
     steady(m, "1", model_error=3.0, naive_error=1.0, pairs=4)
 
     assert m.fallback_active is True
-    assert m.fallback_for("1", T0 + 4 * HOUR) is False
-    assert m.fallback_for("1", T0 + 5 * HOUR) is True
+    assert m.forecast_to_publish("1", T0 + 4 * HOUR, 104.0, MODEL_RESULT) is MODEL_RESULT
 
-    m.observe("1", T0 + 5 * HOUR, 105.0, 109.0, fallback=True)
+    # hour 5 jumps by 30: its own naive error is larger than every error before it
+    first = m.forecast_to_publish("1", T0 + 5 * HOUR, 134.0, MODEL_RESULT)
+    m.observe("1", T0 + 5 * HOUR, 134.0, 109.0, published=first)
+
+    assert first["model_type"] == FALLBACK_MODEL_TYPE
+    assert (first["uncertainty"]["lower_95"], first["uncertainty"]["upper_95"]) == (130.0, 138.0)
+    assert m.forecast_to_publish("1", T0 + 5 * HOUR, 134.0, MODEL_RESULT) == first
+
+    # the next reading sees the jump in its interval; the repeated one keeps what it had
+    assert m.forecast_to_publish("1", T0 + 6 * HOUR, 135.0, MODEL_RESULT)["uncertainty"]["upper_95"] == 165.0
+
     m.recommended = False
 
-    assert m.fallback_for("1", T0 + 5 * HOUR) is True
-    assert m.fallback_for("1", T0 + 6 * HOUR) is False
+    assert m.forecast_to_publish("1", T0 + 5 * HOUR, 134.0, MODEL_RESULT) == first
+    assert m.forecast_to_publish("1", T0 + 6 * HOUR, 135.0, MODEL_RESULT) is MODEL_RESULT
 
 
 # =========================================================
 # NAIVE FORECAST
 # =========================================================
-MODEL_RESULT = {
-    "model_type": "xgboost",
-    "model_version": "v1",
-    "target_timestamp": T0 + HOUR,
-    "next_prediction": 40.0,
-    "uncertainty": {"mean": 40.0, "std": 2.0, "lower_95": 36.0, "upper_95": 44.0},
-}
-
-
 def test_naive_forecast_is_the_last_reading_with_an_interval_from_its_own_errors():
     m = monitor(window=48, min_pairs=24)
 

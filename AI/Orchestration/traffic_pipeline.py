@@ -155,8 +155,7 @@ class TrafficPredictionPipeline:
 
         # The model is scored also while the fallback is published instead.
         self.monitor.observe(
-            junction_id, reading.reading_timestamp, reading.vehicles, model_predicted,
-            fallback=published is not result,
+            junction_id, reading.reading_timestamp, reading.vehicles, model_predicted, published=published,
         )
 
     def latest_forecasts(self) -> dict[str, dict]:
@@ -173,9 +172,10 @@ class TrafficPredictionPipeline:
         """
         The detector that holds the calibration of the forecaster that made
         `forecast`. Errors of the model and of the naive forecast are
-        distributed differently, so their scores are never put in one window;
-        after a switch the cold-start rule applies until the forecaster that
-        took over has enough scores of its own.
+        distributed differently, so their scores are never put in one window.
+        A forecaster that takes over goes on with the scores it has from the
+        last time it was published: none at first, so the cold-start rule
+        applies until it has enough of its own.
         """
         if forecast["model_type"] != FALLBACK_MODEL_TYPE:
             return self.detector

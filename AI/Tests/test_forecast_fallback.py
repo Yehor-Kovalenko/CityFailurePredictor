@@ -179,6 +179,29 @@ def test_reading_delivered_again_after_the_switch_gets_the_forecaster_it_had():
     assert comparable([producer.events[-1]]) == comparable([producer.events[-2]])
 
 
+def test_reading_delivered_again_keeps_its_interval_although_its_own_error_is_known_by_then():
+    narrow = {"mean": 2.0, "std": 0.02, "lower_95": 1.95, "upper_95": 2.05}
+    pipeline, _, producer = electricity(ENABLED, uncertainty=narrow)
+
+    feed_electricity(pipeline, KWH[:8])
+    assert pipeline.monitor.fallback_active is True
+
+    # a jump of 1.1 kWh: larger than every naive error of this household so far (0.1)
+    pipeline.handle(electricity_request(8, kwh=1.5))
+    first = producer.events[-1]
+
+    pipeline.handle(electricity_request(8, kwh=1.5))
+
+    assert first[1]["modelType"] == NAIVE
+    assert first[1]["predictions"][0]["lowerBoundKwh"] == pytest.approx(1.4)
+    assert first[1]["predictions"][0]["upperBoundKwh"] == pytest.approx(1.6)
+    assert comparable([producer.events[-1]]) == comparable([first])
+
+    # the reading after it has the jump in its interval
+    pipeline.handle(electricity_request(9, kwh=1.4))
+    assert producer.events[-1][1]["predictions"][0]["upperBoundKwh"] == pytest.approx(1.4 + 1.1)
+
+
 # =========================================================
 # TRAFFIC
 # =========================================================

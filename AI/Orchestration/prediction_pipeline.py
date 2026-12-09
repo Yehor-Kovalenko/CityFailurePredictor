@@ -103,5 +103,5 @@ class ElectricityPredictionPipeline:
             reading.reading_timestamp,
             reading.kwh,
             max(0.0, float(result["next_prediction"])),
-            fallback=published is not result,
+            published=published,
         )
