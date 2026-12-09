@@ -117,6 +117,22 @@ Incidents combine text (title, description, type, status, location) with an opti
 
 Server side (`services/incident-service`): the optional `photo` field of `POST /incidents` takes a base64 data URL of a JPEG, PNG or WebP image up to 2 MB. The declared type must match the file signature, otherwise the request is rejected with 400. Photos are stored in `incident_photos` (Flyway V3, deleted together with the incident), incidents report `hasPhoto`, and `GET /incidents/{id}/photo` serves the image with `X-Content-Type-Options: nosniff` and a private 7-day cache.
 
+## Consumption forecast
+
+The Analytics tab shows the predicted electricity consumption of a household (`ForecastPanel`).
+
+- **Picking a household.** The list comes from `GET /decision/households/`; the filter field sends the typed prefix as `q` (case-insensitive, 300 ms debounce), so it also finds households beyond the 200 the server lists at once.
+- **Chart.** `ForecastChart` draws the last 96 values (two days of half-hours) as inline SVG without a chart library: the prediction as a line, the model's interval as a band (left out where the model gives no bounds), a kWh axis starting at zero and a time axis. Every value has a marker whose colour and shape show the risk level the decision service assigned (circle low, diamond medium, triangle high, square critical). The geometry lives in pure functions (`src/utils/forecastChart.ts`); the chart is drawn at the measured width of its container, so labels keep their size from 320 px up.
+- **Reading values.** The latest value is shown as text above the chart. Pointing at the chart, tapping it or focusing it and pressing the arrow keys (`Home`, `End`, `Esc`) shows the time, value, interval and risk of a single point.
+- **Accessibility.** The SVG has a text alternative that summarises the series (period, range, latest value, number of values at high or critical risk). The chart is exposed as a slider over the half hours, so screen readers pass the arrow keys on and announce each value as text, and the same numbers are available as a table.
+- **States.** Loading, no forecasts yet, no household matching the filter, a server error with "Try again", and offline. Forecasts are not stored on the device: without a connection, or when the server cannot be reached, the panel says so instead of failing and loads again when the connection returns.
+
+Server side (`services/decision-service`, `HouseholdForecastRESTController`): `GET /decision/households/?q=` returns the sorted ids of households that have decisions (at most 200), and `GET /decision/households/{householdId}/forecast?limit=96` returns the decisions with the latest target timestamps, oldest first (`limit` is clamped to 1-500, an unknown household gives an empty list). Both queries are limited and ordered by the database. Known limit: the household list is a `SELECT DISTINCT` with a case-insensitive prefix, which PostgreSQL answers by scanning `decisions`, and there is no index on `(household_id, target_timestamp)` yet; fine for the demo data, to be indexed before the table grows large.
+
+Demo simplification: the household ids are the anonymised ids of a public dataset, so the gateway lets every signed-in user read every household's forecast. With real customer data the endpoints would have to be restricted to the households a user is allowed to see.
+
+`e2e/responsive.spec.ts` opens the chart with mocked data at every viewport and checks that it stays inside the content area and that the keyboard readout works.
+
 ## Lighthouse
 
 The app is audited with [Lighthouse](https://developer.chrome.com/docs/lighthouse) through [Lighthouse CI](https://github.com/GoogleChrome/lighthouse-ci) (`lighthouserc.json`).
