@@ -230,18 +230,36 @@ class DecisionServiceTest {
     }
 
     @Test
-    void cooldownStartsOnlyWhenTheAlertWasPublishedAndARedeliveryIsAlertedAgain() {
+    void cooldownStartsOnlyWhenTheAlertWasPublished() {
         doThrow(new KafkaException("broker down")).when(producer).publish(any(AlertCreatedEvent.class));
         assertThatThrownBy(() -> evaluate("MAC000008", TEN_PM, relative(1.0, 0.4, 10)))
                 .isInstanceOf(KafkaException.class);
 
         doNothing().when(producer).publish(any(AlertCreatedEvent.class));
         Decision retried = evaluate("MAC000008", TEN_PM, relative(1.0, 0.4, 10));
-        Decision redelivered = evaluate("MAC000008", TEN_PM, relative(1.0, 0.4, 10));
 
         assertThat(retried.getDecisionResult()).isEqualTo(DecisionResult.ALERT_CREATED);
-        assertThat(redelivered.getDecisionResult()).isEqualTo(DecisionResult.ALERT_CREATED);
-        assertThat(redelivered.getAlertId()).isEqualTo(retried.getAlertId());
+    }
+
+    @Test
+    void sameHalfHourEvaluatedAgainBeforeItsDecisionWasStoredGetsTheSameAlert() {
+        // the alert went out, the transaction did not commit: the repository still knows nothing
+        Decision first = evaluate("MAC000008", TEN_PM, relative(1.0, 0.4, 10));
+        Decision again = evaluate("MAC000008", TEN_PM, relative(1.0, 0.4, 10));
+
+        assertThat(again.getDecisionResult()).isEqualTo(DecisionResult.ALERT_CREATED);
+        assertThat(again.getAlertId()).isEqualTo(first.getAlertId());
+    }
+
+    @Test
+    void storedDecisionOfARedeliveredPredictionIsReturnedWithoutASecondAlert() {
+        Decision first = evaluate("MAC000008", TEN_PM, relative(1.0, 0.4, 10));
+        when(repository.findByPredictionId(first.getPredictionId())).thenReturn(Optional.of(first));
+
+        Decision redelivered = evaluate("MAC000008", TEN_PM, relative(1.0, 0.4, 10));
+
+        assertThat(redelivered).isSameAs(first);
+        verify(producer, times(1)).publish(any(AlertCreatedEvent.class));
     }
 
     @Test
@@ -308,6 +326,11 @@ class DecisionServiceTest {
         ReflectionTestUtils.setField(service, "criticalKwh", 2.5);
         ReflectionTestUtils.setField(service, "highRiskScore", 0.65);
         ReflectionTestUtils.setField(service, "criticalRiskScore", 0.85);
+
+        // The relative-rule tests use a floor and a cooldown of their own, so that
+        // retuning the defaults does not rewrite them.
+        ReflectionTestUtils.setField(service, "relativeFloorKwh", 1.0);
+        ReflectionTestUtils.setField(service, "relativeCooldown", Duration.ofHours(24));
 
         return service;
     }

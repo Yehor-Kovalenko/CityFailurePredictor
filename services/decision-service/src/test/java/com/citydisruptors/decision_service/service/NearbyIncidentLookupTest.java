@@ -16,6 +16,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -32,7 +33,7 @@ class NearbyIncidentLookupTest {
 
     @Test
     void countsOpenIncidentsWithinTheRadius() {
-        when(client.getIncidents()).thenReturn(List.of(
+        when(client.getIncidents(any())).thenReturn(List.of(
                 incident("OPEN", "51.7589", "19.4560"),          // 35 m away
                 incident("IN_PROGRESS", "51.7650", "19.4559"),   // 650 m north
                 incident("RESOLVED", "51.7592", "19.4559"),      // on the spot, but closed
@@ -45,7 +46,7 @@ class NearbyIncidentLookupTest {
 
     @Test
     void incidentWithUnreadableCoordinatesIsSkippedAndTheOthersAreCounted() {
-        when(client.getIncidents()).thenReturn(Arrays.asList(
+        when(client.getIncidents(any())).thenReturn(Arrays.asList(
                 incident("OPEN", "51.7589", "19.4560"),
                 incident("OPEN", "north", "19.4560"),
                 incident("OPEN", null, "19.4560"),
@@ -61,28 +62,28 @@ class NearbyIncidentLookupTest {
 
     @Test
     void noIncidentsAtAllIsZeroAndNotUnknown() {
-        when(client.getIncidents()).thenReturn(List.of());
+        when(client.getIncidents(any())).thenReturn(List.of());
         assertThat(lookup(Duration.ofSeconds(30)).countOpenIncidentsNear(LAT, LON)).hasValue(0);
 
-        when(client.getIncidents()).thenReturn(null);
+        when(client.getIncidents(any())).thenReturn(null);
         assertThat(lookup(Duration.ofSeconds(30)).countOpenIncidentsNear(LAT, LON)).hasValue(0);
     }
 
     @Test
     void failedCallIsUnknownAndTheServiceIsLeftAloneForAWhile() {
-        when(client.getIncidents()).thenThrow(mock(RetryableException.class));
+        when(client.getIncidents(any())).thenThrow(mock(RetryableException.class));
         NearbyIncidentLookup lookup = lookup(Duration.ofSeconds(30));
 
         assertThat(lookup.countOpenIncidentsNear(LAT, LON)).isEqualTo(OptionalInt.empty());
         assertThat(lookup.countOpenIncidentsNear(LAT, LON)).isEqualTo(OptionalInt.empty());
 
-        verify(client, times(1)).getIncidents();
+        verify(client, times(1)).getIncidents(any());
         assertThat(registry.counter("decision.traffic.incident.lookup.failed").count()).isEqualTo(1.0);
     }
 
     @Test
     void lookupIsTriedAgainOnceThePauseIsOver() {
-        when(client.getIncidents())
+        when(client.getIncidents(any()))
                 .thenThrow(new IllegalStateException("no instance of incident-service"))
                 .thenReturn(List.of(incident("OPEN", "51.7589", "19.4560")));
         NearbyIncidentLookup lookup = lookup(Duration.ZERO);
@@ -93,7 +94,7 @@ class NearbyIncidentLookupTest {
 
     @Test
     void withoutAClientTheLookupIsOff() {
-        NearbyIncidentLookup off = new NearbyIncidentLookup(provider(null), 1.0, Duration.ofSeconds(30), registry);
+        NearbyIncidentLookup off = new NearbyIncidentLookup(provider(null), 1.0, 1500, Duration.ofSeconds(30), registry);
 
         assertThat(off.countOpenIncidentsNear(LAT, LON)).isEmpty();
     }
@@ -107,7 +108,7 @@ class NearbyIncidentLookupTest {
     }
 
     private NearbyIncidentLookup lookup(Duration pauseAfterFailure) {
-        return new NearbyIncidentLookup(provider(client), 1.0, pauseAfterFailure, registry);
+        return new NearbyIncidentLookup(provider(client), 1.0, 1500, pauseAfterFailure, registry);
     }
 
     @SuppressWarnings("unchecked")

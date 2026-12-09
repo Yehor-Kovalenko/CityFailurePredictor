@@ -27,11 +27,13 @@ STEP = pd.Timedelta(minutes=30)
 ABSOLUTE_HIGH_KWH = 1.8
 
 # The defaults of app.decision.relative.* in the decision service, and what they were before this measurement.
-DEFAULTS = {"high_ratio": 2.0, "floor_kwh": 1.0, "cooldown_hours": 24.0, "min_samples": 7}
-FIRST_PROPOSAL = {"high_ratio": 2.0, "floor_kwh": 0.5, "cooldown_hours": 6.0, "min_samples": 7}
+DEFAULTS = {"high_ratio": 2.0, "floor_kwh": 1.5, "cooldown_hours": 6.0, "min_samples": 7}
+FIRST_PROPOSAL = {**DEFAULTS, "floor_kwh": 0.5}
+# Looser than the defaults: about one alert of the relative rule per household and week.
+WEEKLY_ALTERNATIVE = {**DEFAULTS, "floor_kwh": 1.0, "cooldown_hours": 24.0}
 
 HIGH_RATIOS = (2.0, 3.0, 4.0)
-FLOORS_KWH = (0.5, 1.0)
+FLOORS_KWH = (0.5, 1.0, 1.2, 1.5)
 COOLDOWNS_HOURS = (0.0, 6.0, 12.0, 24.0)
 
 
@@ -251,14 +253,23 @@ def choice_section(model_predictions, persistence_predictions):
     ).sum())
     chosen = volumes(model_predictions, DEFAULTS)
     chosen_persistence = volumes(persistence_predictions, DEFAULTS)
+    weekly = volumes(model_predictions, WEEKLY_ALTERNATIVE)
 
-    smallest_factor = min(
-        volumes(model_predictions, {
-            "high_ratio": high_ratio, "floor_kwh": floor_kwh, "cooldown_hours": cooldown_hours,
-            "min_samples": DEFAULTS["min_samples"],
-        })["factor"]
-        for high_ratio, floor_kwh, cooldown_hours in product(HIGH_RATIOS, FLOORS_KWH, COOLDOWNS_HOURS)
-    )
+    floor_rows = []
+
+    for floor_kwh in FLOORS_KWH:
+        by_model = volumes(model_predictions, {**DEFAULTS, "floor_kwh": floor_kwh})
+        by_persistence = volumes(persistence_predictions, {**DEFAULTS, "floor_kwh": floor_kwh})
+        mark = "**" if floor_kwh == DEFAULTS["floor_kwh"] else ""
+
+        floor_rows.append([
+            f"{mark}{floor_kwh}{mark}",
+            f"{by_model['added']:.3f}",
+            f"{by_model['factor']:.2f}",
+            f"{by_model['weekly']} of {by_model['households']}",
+            f"{by_persistence['added']:.3f}",
+            f"{by_persistence['factor']:.2f}",
+        ])
 
     return f"""## Choice of the defaults
 
@@ -269,16 +280,24 @@ get an alert at least once a week. {forecast_driven} of these households get mor
 from the shipped model and fewer than one in 20 days from persistence, which points at the forecast rather
 than at their consumption.
 
-The defaults are therefore **floor-kwh = {DEFAULTS["floor_kwh"]} and cooldown = {DEFAULTS["cooldown_hours"]:g} h** (ratios unchanged: HIGH at
-{DEFAULTS["high_ratio"]}, CRITICAL at 3.0). With the shipped model the relative rule then adds {chosen["added"]:.3f} alerts per
-household and day, about one per household every {1 / chosen["added"]:.0f} days; with persistence {chosen_persistence["added"]:.3f}.
+The floor is what decides the volume (high-ratio = {DEFAULTS["high_ratio"]}, cooldown = {DEFAULTS["cooldown_hours"]:g} h):
 
-**This still multiplies the volume**: both rules together raise {chosen["factor"]:.1f} times the alerts of the absolute
-rule with the shipped model ({chosen_persistence["factor"]:.1f} times with persistence). The reason is the base: with the
-shipped model the absolute rule raises only {chosen["absolute"]:.3f} alerts per household and day and reaches
-{chosen["weekly_absolute"]} of {chosen["households"]} households once a week or more. No setting in the grid below gets under
-{smallest_factor:.1f} times. A relative rule that adds less than the absolute rule already raises does not exist
-in this data; the choice made here is to keep it at about one alert per household and week.
+{table(["floor-kwh", "model: added by the relative rule per household and day", "model: both / absolute", "model: households with ≥ 1 alert a week", "persistence: added per household and day", "persistence: both / absolute"], floor_rows)}
+
+The requirement was that the relative rule must not multiply the alert volume. The default is therefore
+**floor-kwh = {DEFAULTS["floor_kwh"]}** (ratios and cooldown as proposed): both rules together raise {chosen["factor"]:.2f} times the alerts
+of the absolute rule with the shipped model and {chosen_persistence["factor"]:.2f} times with persistence.
+
+What that costs: the absolute rule fires once the upper end of the forecast interval reaches
+{ABSOLUTE_HIGH_KWH} kWh, so with this floor the relative rule is left with a narrow band of forecasts. It adds
+{chosen["added"]:.3f} alerts per household and day (one per household every {1 / chosen["added"]:.0f} days) and otherwise only raises
+the severity of alerts the absolute rule raises anyway. A relative rule that reaches the households the
+absolute rule never sees needs a lower floor and then multiplies the volume: floor-kwh = {WEEKLY_ALTERNATIVE["floor_kwh"]} with a
+cooldown of {WEEKLY_ALTERNATIVE["cooldown_hours"]:g} h gives about one alert per household and week ({weekly["added"]:.3f} per day,
+{weekly["weekly"]} of {weekly["households"]} households at least weekly) at {weekly["factor"]:.1f} times the volume. The base is small: with the
+shipped model the absolute rule raises {chosen["absolute"]:.3f} alerts per household and day and reaches
+{chosen["weekly_absolute"]} of {chosen["households"]} households once a week or more. Which of the two is wanted is a product decision;
+all four settings are properties of the decision service (`app.decision.relative.*`).
 """
 
 

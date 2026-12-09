@@ -2,6 +2,7 @@ package com.citydisruptors.decision_service.service;
 
 import com.citydisruptors.decision_service.client.IncidentClient;
 import com.citydisruptors.decision_service.client.dto.ReportedIncident;
+import feign.Request;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +15,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Counts the incidents people reported near a place. It is an extra on top of an
@@ -31,6 +33,7 @@ public class NearbyIncidentLookup {
 
     private final IncidentClient client;
     private final double radiusKm;
+    private final Request.Options timeouts;
     private final Duration pauseAfterFailure;
     private final MeterRegistry registry;
 
@@ -39,12 +42,15 @@ public class NearbyIncidentLookup {
     public NearbyIncidentLookup(
             ObjectProvider<IncidentClient> client,
             @Value("${app.decision.traffic.incident-lookup.radius-km:1.0}") double radiusKm,
+            @Value("${app.decision.traffic.incident-lookup.timeout-ms:1500}") long timeoutMs,
             @Value("${app.decision.traffic.incident-lookup.pause-after-failure:PT30S}") Duration pauseAfterFailure,
             MeterRegistry registry
     ) {
         // Absent when app.decision.traffic.incident-lookup.enabled is false.
         this.client = client.getIfAvailable();
         this.radiusKm = radiusKm;
+        // the same limit for connecting and for reading the answer
+        this.timeouts = new Request.Options(timeoutMs, TimeUnit.MILLISECONDS, timeoutMs, TimeUnit.MILLISECONDS, true);
         this.pauseAfterFailure = pauseAfterFailure;
         this.registry = registry;
     }
@@ -60,7 +66,7 @@ public class NearbyIncidentLookup {
         }
 
         try {
-            List<ReportedIncident> incidents = client.getIncidents();
+            List<ReportedIncident> incidents = client.getIncidents(timeouts);
 
             long nearby = incidents == null ? 0 : incidents.stream()
                     .filter(NearbyIncidentLookup::isOpen)

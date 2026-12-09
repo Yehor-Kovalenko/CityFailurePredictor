@@ -11,7 +11,8 @@ python -m AI.Evaluation.traffic_anomaly_evaluation --data-path <path to traffic.
 - Finding injected anomalies: F1 0.327 (old rule) and 0.346 (conformal), event recall
   0.552 and 0.527. Seed by seed: F1 - no difference that stands out from the variation between seeds;
   event recall - no difference that stands out from the variation between seeds.
-- Per junction the event recall moves both ways (junction 1: 0.71 → 0.56, junction 2: 0.64 → 0.62, junction 3: 0.52 → 0.43, junction 4: 0.30 → 0.49); the pooled number hides that.
+- The pooled numbers hide a trade: by magnitude the event recall goes ×1.25: 0.14 → 0.21, ×1.5: 0.60 → 0.38, ×2: 0.83 → 0.87, ×3: 0.94 → 1.00, ×0.75: 0.00 → 0.00, ×0.5: 0.16 → 0.06, ×0.25: 0.77 → 0.64, → 0: 0.87 → 0.96;
+  per junction it goes junction 1: 0.71 → 0.56, junction 2: 0.64 → 0.62, junction 3: 0.52 → 0.43, junction 4: 0.30 → 0.49.
 - False alarms on untouched hours: 0.279 (old rule) and
   0.204 (conformal) per junction and day: lower with the conformal detector.
 - The published 95 % interval covers 73.4% of the untouched readings with the constant standard
@@ -59,7 +60,7 @@ The shipped `inference_config.json` uses these values.
 
 Best candidate for every alpha (March-May):
 
-| alpha | window | scale_floor | F1 (mean ± std over seeds) | Event recall | False alarms / junction / day | Readings with p ≤ alpha per junction and day, expected without anomalies |
+| alpha | window | scale_floor | F1 (mean ± std over seeds) | Event recall | False alarms / junction / day | Readings with p ≤ alpha per junction and day without anomalies: about … at most |
 | --- | --- | --- | --- | --- | --- | --- |
 | 0.002 | 720 | 5 | 0.081 ± 0.018 | 0.135 | 0.009 | 0.05 … 0.10 |
 | 0.005 | 1440 | 5 | 0.260 ± 0.035 | 0.339 | 0.048 | 0.12 … 0.24 |
@@ -82,9 +83,10 @@ Top 10 of the grid (March-May):
 | 9 | 0.02 | 336 | 1 | 0.330 ± 0.023 | 0.587 | 0.328 | 0.962 |
 | 10 | 0.02 | 336 | 5 | 0.329 ± 0.022 | 0.589 | 0.336 | 0.962 |
 
-Expected false alarms for the chosen alpha: without anomalies between 24·alpha = 0.24 and
-24·(alpha + max_excluded_share) = 0.48 readings per junction and day have p ≤ alpha; only those that
-are also at least 50 % away from the forecast become alarms. Measured in June on untouched hours:
+Expected false alarms for the chosen alpha: without anomalies about 24·alpha = 0.24 readings per junction
+and day have p ≤ alpha, and at most about 24·(alpha + max_excluded_share) = 0.48 when the full share of
+scores is being left out; only those that are also at least 50 % away from the forecast become alarms.
+Measured in June on untouched hours:
 0.0089 of the readings had p ≤ alpha (0.21 per junction
 and day) and 0.204 per junction and day were alarms.
 

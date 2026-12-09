@@ -8,8 +8,8 @@ import numpy as np
 CLEAN, INJECTED, AFTERMATH = 0, 1, 2
 
 # Factors applied to the measured volume. x1.25 and x0.75 are below the
-# detector's min_relative_deviation of 0.5 and are there to show what no
-# rule can find.
+# detector's min_relative_deviation of 0.5: neither rule is meant to find
+# them, and they are found only where the forecast is off in the same direction.
 MAGNITUDES = (1.25, 1.5, 2.0, 3.0, 0.75, 0.5, 0.25, 0.0)
 DURATIONS = (1, 3, 6)
 

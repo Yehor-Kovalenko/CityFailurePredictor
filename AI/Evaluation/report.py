@@ -192,6 +192,13 @@ def write_report(output, seeds, tuning_seeds, share, selection, chosen, reported
         for junction in junctions
     )
 
+    magnitude_recalls = ", ".join(
+        f"{label(factor)}: "
+        f"{cell_recall(pooled(reported, 'zscore', 'test'), factor)[0]:.2f} → "
+        f"{cell_recall(pooled(reported, 'conformal', 'test'), factor)[0]:.2f}"
+        for factor in magnitudes
+    )
+
     events_in_test = sum(
         value for key, value in pooled(reported, "zscore", "test").items()
         if isinstance(key, tuple) and key[0] == "events"
@@ -210,7 +217,8 @@ python -m AI.Evaluation.traffic_anomaly_evaluation --data-path <path to traffic.
 - Finding injected anomalies: F1 {test["zscore"]["f1"]:.3f} (old rule) and {test["conformal"]["f1"]:.3f} (conformal), event recall
   {test["zscore"]["event_recall"]:.3f} and {test["conformal"]["event_recall"]:.3f}. Seed by seed: F1 - {paired_difference(reported, "f1")[2]};
   event recall - {paired_difference(reported, "event_recall")[2]}.
-- Per junction the event recall moves both ways ({junction_recalls}); the pooled number hides that.
+- The pooled numbers hide a trade: by magnitude the event recall goes {magnitude_recalls};
+  per junction it goes {junction_recalls}.
 - False alarms on untouched hours: {test["zscore"]["false_alarms_per_junction_day"]:.3f} (old rule) and
   {test["conformal"]["false_alarms_per_junction_day"]:.3f} (conformal) per junction and day: {paired_difference(reported, "false_alarms_per_junction_day")[2]}.
 - The published 95 % interval covers {test["zscore"]["coverage"]:.1%} of the untouched readings with the constant standard
@@ -258,15 +266,16 @@ ties go to fewer false alarms.
 
 Best candidate for every alpha (March-May):
 
-{table(["alpha", "window", "scale_floor", "F1 (mean ± std over seeds)", "Event recall", "False alarms / junction / day", "Readings with p ≤ alpha per junction and day, expected without anomalies"], best_by_alpha)}
+{table(["alpha", "window", "scale_floor", "F1 (mean ± std over seeds)", "Event recall", "False alarms / junction / day", "Readings with p ≤ alpha per junction and day without anomalies: about … at most"], best_by_alpha)}
 
 Top 10 of the grid (March-May):
 
 {table(["#", "alpha", "window", "scale_floor", "F1 (mean ± std over seeds)", "Event recall", "False alarms / junction / day", "Interval coverage"], grid_rows)}
 
-Expected false alarms for the chosen alpha: without anomalies between 24·alpha = {24 * alpha:.2f} and
-24·(alpha + max_excluded_share) = {48 * alpha:.2f} readings per junction and day have p ≤ alpha; only those that
-are also at least 50 % away from the forecast become alarms. Measured in June on untouched hours:
+Expected false alarms for the chosen alpha: without anomalies about 24·alpha = {24 * alpha:.2f} readings per junction
+and day have p ≤ alpha, and at most about 24·(alpha + max_excluded_share) = {48 * alpha:.2f} when the full share of
+scores is being left out; only those that are also at least 50 % away from the forecast become alarms.
+Measured in June on untouched hours:
 {test["conformal"]["unusual_share"]:.4f} of the readings had p ≤ alpha ({24 * test["conformal"]["unusual_share"]:.2f} per junction
 and day) and {test["conformal"]["false_alarms_per_junction_day"]:.3f} per junction and day were alarms.
 

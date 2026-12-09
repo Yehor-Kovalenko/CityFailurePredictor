@@ -49,8 +49,8 @@ public class DecisionService {
     private double criticalRiskScore;
 
     // Relative rule: the prediction compared with what this household typically
-    // uses in that half hour of the day. Floor and cooldown are set from the alert
-    // volumes in AI/Evaluation/ELECTRICITY_ALERT_REPORT.md.
+    // uses in that half hour of the day. The floor is set from the alert volumes in
+    // AI/Evaluation/ELECTRICITY_ALERT_REPORT.md: lower floors multiply the alerts.
     @Value("${app.decision.relative.enabled:true}")
     private boolean relativeEnabled = true;
 
@@ -63,11 +63,11 @@ public class DecisionService {
     @Value("${app.decision.relative.critical-ratio:3.0}")
     private double relativeCriticalRatio = 3.0;
 
-    @Value("${app.decision.relative.floor-kwh:1.0}")
-    private double relativeFloorKwh = 1.0;
+    @Value("${app.decision.relative.floor-kwh:1.5}")
+    private double relativeFloorKwh = 1.5;
 
-    @Value("${app.decision.relative.cooldown:PT24H}")
-    private Duration relativeCooldown = Duration.ofHours(24);
+    @Value("${app.decision.relative.cooldown:PT6H}")
+    private Duration relativeCooldown = Duration.ofHours(6);
 
     // household -> target time of the last alert that only the relative rule raised
     private final Map<String, Instant> lastRelativeAlert = new ConcurrentHashMap<>();

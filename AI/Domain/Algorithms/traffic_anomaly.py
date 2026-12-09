@@ -55,8 +55,9 @@ class TrafficAnomalyDetector:
     p = (1 + #{s_i >= s}) / (n + 1), and the reading is an anomaly when
     p <= alpha and it is at least `min_relative_deviation` of the expected
     value away. Without real anomalies about 24 * alpha readings per junction
-    and day have p <= alpha; the relative-deviation condition removes those of
-    them that are too small to matter.
+    and day have p <= alpha (up to 24 * (alpha + max_excluded_share), see
+    below); the relative-deviation condition removes those of them that are
+    too small to matter.
 
     Until a junction has `min_calibration` scores the old rule is used: at
     least `z_threshold` forecast standard deviations (one constant stored with
@@ -127,7 +128,7 @@ class TrafficAnomalyDetector:
         self.scale_floor = float(scale_floor)
         self.max_consecutive_excluded = int(max_consecutive_excluded)
         self.max_excluded_share = alpha if max_excluded_share is None else float(max_excluded_share)
-        self.max_excluded = max(1, int(self.max_excluded_share * self.window))
+        self.max_excluded = int(self.max_excluded_share * self.window)
 
         self._junctions: dict[str, _JunctionState] = {}
 
@@ -201,6 +202,8 @@ class TrafficAnomalyDetector:
         95 % interval around a forecast from the calibration scores; None until
         warm. The scores that were left out count as larger than all others, so
         the interval is meant to cover 95 % of all readings, flagged or not.
+        They are counted over the last `window` readings, a slightly shorter
+        time than the window of kept scores spans, which errs on the wide side.
         """
 
         if not self.is_warm(junction_id):

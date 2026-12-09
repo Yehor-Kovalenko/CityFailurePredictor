@@ -562,3 +562,31 @@ def test_model_without_uncertainty_still_warms_up_the_detector():
     assert warm["observation"]["anomalyType"] == "SURGE" and warm["observation"]["anomalyScore"] == 0.0
     assert warm["predictions"][0]["confidence"] == 0.95
     json.dumps(warm, allow_nan=False)
+
+
+def test_redelivered_reading_publishes_the_interval_it_published_the_first_time():
+    pipeline, producer = make_pipeline()
+    i = feed(pipeline, normal_traffic(30))
+
+    # 47 on a forecast of 40 is a new largest score, so the quantile moves once it is counted
+    feed(pipeline, [47], start=i)
+    first = producer.events[-1][1]["predictions"][0]
+    feed(pipeline, [47], start=i)
+    again = producer.events[-1][1]["predictions"][0]
+    feed(pipeline, [41], start=i + 1)
+    observation = producer.events[-1][1]["observation"]
+
+    assert first["upperBoundVehicles"] == pytest.approx(44.0)
+    assert (again["lowerBoundVehicles"], again["upperBoundVehicles"]) == (
+        first["lowerBoundVehicles"], first["upperBoundVehicles"],
+    )
+    assert observation["upperBoundVehicles"] == first["upperBoundVehicles"]
+
+
+def test_share_of_zero_leaves_no_score_out():
+    d = detector(max_excluded_share=0)
+    i = warm_up(d)
+    size = len(d.calibration("1"))
+
+    assert observe(d, "1", i, observed=400).is_anomaly
+    assert len(d.calibration("1")) == size + 1

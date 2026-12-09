@@ -92,7 +92,7 @@ class TrafficPredictionPipeline:
             "expected": self.detector.congestion_expected(junction_id, predicted),
         }
 
-        interval = self._interval(junction_id, predicted, result.get("uncertainty"))
+        interval = self._interval(junction_id, result, predicted)
 
         event = PredictionEventMapper.from_traffic_result(
             reading=reading,
@@ -145,9 +145,17 @@ class TrafficPredictionPipeline:
         with self._latest_lock:
             return {junction_id: dict(forecast) for junction_id, forecast in self._latest.items()}
 
-    def _interval(self, junction_id, predicted, uncertainty) -> tuple[float, float] | None:
+    def _interval(self, junction_id, result, predicted) -> tuple[float, float] | None:
         """95 % interval of a forecast: conformal once the junction is warm, else the model's."""
 
+        # The same reading again (redelivery): the hour keeps the interval
+        # that was published for it the first time.
+        previous = self._forecasts.get(junction_id)
+
+        if previous and previous["target_timestamp"] == result["target_timestamp"]:
+            return previous["interval"]
+
+        uncertainty = result.get("uncertainty")
         interval = self.detector.interval(junction_id, predicted)
 
         if interval is None and uncertainty:

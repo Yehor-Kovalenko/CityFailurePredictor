@@ -30,35 +30,48 @@ get an alert at least once a week. 2 of these households get more than one such 
 from the shipped model and fewer than one in 20 days from persistence, which points at the forecast rather
 than at their consumption.
 
-The defaults are therefore **floor-kwh = 1.0 and cooldown = 24 h** (ratios unchanged: HIGH at
-2.0, CRITICAL at 3.0). With the shipped model the relative rule then adds 0.139 alerts per
-household and day, about one per household every 7 days; with persistence 0.264.
+The floor is what decides the volume (high-ratio = 2.0, cooldown = 6 h):
 
-**This still multiplies the volume**: both rules together raise 4.1 times the alerts of the absolute
-rule with the shipped model (1.6 times with persistence). The reason is the base: with the
-shipped model the absolute rule raises only 0.045 alerts per household and day and reaches
-3 of 30 households once a week or more. No setting in the grid below gets under
-2.6 times. A relative rule that adds less than the absolute rule already raises does not exist
-in this data; the choice made here is to keep it at about one alert per household and week.
+| floor-kwh | model: added by the relative rule per household and day | model: both / absolute | model: households with ≥ 1 alert a week | persistence: added per household and day | persistence: both / absolute |
+| --- | --- | --- | --- | --- | --- |
+| 0.5 | 1.002 | 23.17 | 28 of 30 | 0.737 | 2.59 |
+| 1.0 | 0.198 | 5.39 | 14 of 30 | 0.366 | 1.79 |
+| 1.2 | 0.106 | 3.34 | 8 of 30 | 0.249 | 1.54 |
+| **1.5** | 0.021 | 1.47 | 4 of 30 | 0.099 | 1.21 |
+
+The requirement was that the relative rule must not multiply the alert volume. The default is therefore
+**floor-kwh = 1.5** (ratios and cooldown as proposed): both rules together raise 1.47 times the alerts
+of the absolute rule with the shipped model and 1.21 times with persistence.
+
+What that costs: the absolute rule fires once the upper end of the forecast interval reaches
+1.8 kWh, so with this floor the relative rule is left with a narrow band of forecasts. It adds
+0.021 alerts per household and day (one per household every 47 days) and otherwise only raises
+the severity of alerts the absolute rule raises anyway. A relative rule that reaches the households the
+absolute rule never sees needs a lower floor and then multiplies the volume: floor-kwh = 1.0 with a
+cooldown of 24 h gives about one alert per household and week (0.139 per day,
+10 of 30 households at least weekly) at 4.1 times the volume. The base is small: with the
+shipped model the absolute rule raises 0.045 alerts per household and day and reaches
+3 of 30 households once a week or more. Which of the two is wanted is a product decision;
+all four settings are properties of the decision service (`app.decision.relative.*`).
 
 ## Shipped model as the prediction
 
 The forecast and the upper end of its 95 % interval come from the shipped electricity model, as in the running system. A forecast is made wherever the 24 readings before it are an unbroken run (996,191 forecasts).
 
-Alerts per household and day for the defaults (high-ratio = 2.0, floor-kwh = 1.0,
-cooldown = 24 h, min-samples = 7), mean over households:
+Alerts per household and day for the defaults (high-ratio = 2.0, floor-kwh = 1.5,
+cooldown = 6 h, min-samples = 7), mean over households:
 
 | Rule | Alerts per household and day |
 | --- | --- |
 | absolute rule | 0.045 (median 0.000, max 0.616) |
-| relative rule on its own, no cooldown | 0.389 (median 0.181, max 2.984) |
-| relative rule on its own, with cooldown | 0.140 (median 0.105, max 0.589) |
-| added by the relative rule on top of the absolute rule (with cooldown) | 0.139 (median 0.105, max 0.583) |
-| both rules, as the decision service runs them | 0.184 (median 0.106, max 0.972) |
+| relative rule on its own, no cooldown | 0.041 (median 0.004, max 0.403) |
+| relative rule on its own, with cooldown | 0.026 (median 0.004, max 0.284) |
+| added by the relative rule on top of the absolute rule (with cooldown) | 0.021 (median 0.004, max 0.220) |
+| both rules, as the decision service runs them | 0.066 (median 0.004, max 0.679) |
 
-Both rules together raise 4.08 times the alerts of the absolute rule
+Both rules together raise 1.47 times the alerts of the absolute rule
 alone. Households with at least one alert a week: 3 of 30 under the
-absolute rule, 10 of 30 under both.
+absolute rule, 4 of 30 under both.
 
 Other settings (mean alerts per household and day; the defaults are in bold):
 
@@ -71,7 +84,15 @@ Other settings (mean alerts per household and day; the defaults are in bold):
 | 2.0 | 1.0 | 0 | 0.389 | 0.378 | 0.423 | 9.37 | 16 of 30 |
 | 2.0 | 1.0 | 6 | 0.200 | 0.198 | 0.243 | 5.39 | 14 of 30 |
 | 2.0 | 1.0 | 12 | 0.166 | 0.165 | 0.210 | 4.64 | 12 of 30 |
-| **2.0** | **1.0** | **24** | 0.140 | 0.139 | 0.184 | 4.08 | 10 of 30 |
+| 2.0 | 1.0 | 24 | 0.140 | 0.139 | 0.184 | 4.08 | 10 of 30 |
+| 2.0 | 1.2 | 0 | 0.193 | 0.182 | 0.227 | 5.02 | 11 of 30 |
+| 2.0 | 1.2 | 6 | 0.108 | 0.106 | 0.151 | 3.34 | 8 of 30 |
+| 2.0 | 1.2 | 12 | 0.094 | 0.093 | 0.138 | 3.05 | 7 of 30 |
+| 2.0 | 1.2 | 24 | 0.082 | 0.080 | 0.125 | 2.77 | 6 of 30 |
+| 2.0 | 1.5 | 0 | 0.041 | 0.029 | 0.075 | 1.65 | 4 of 30 |
+| **2.0** | **1.5** | **6** | 0.026 | 0.021 | 0.066 | 1.47 | 4 of 30 |
+| 2.0 | 1.5 | 12 | 0.025 | 0.020 | 0.066 | 1.45 | 4 of 30 |
+| 2.0 | 1.5 | 24 | 0.023 | 0.019 | 0.064 | 1.42 | 4 of 30 |
 | 3.0 | 0.5 | 0 | 2.003 | 1.997 | 2.042 | 45.20 | 27 of 30 |
 | 3.0 | 0.5 | 6 | 0.725 | 0.724 | 0.770 | 17.03 | 25 of 30 |
 | 3.0 | 0.5 | 12 | 0.525 | 0.524 | 0.570 | 12.61 | 23 of 30 |
@@ -80,6 +101,14 @@ Other settings (mean alerts per household and day; the defaults are in bold):
 | 3.0 | 1.0 | 6 | 0.131 | 0.129 | 0.175 | 3.86 | 8 of 30 |
 | 3.0 | 1.0 | 12 | 0.110 | 0.110 | 0.155 | 3.42 | 8 of 30 |
 | 3.0 | 1.0 | 24 | 0.096 | 0.095 | 0.140 | 3.11 | 7 of 30 |
+| 3.0 | 1.2 | 0 | 0.111 | 0.105 | 0.150 | 3.32 | 6 of 30 |
+| 3.0 | 1.2 | 6 | 0.071 | 0.069 | 0.115 | 2.53 | 5 of 30 |
+| 3.0 | 1.2 | 12 | 0.064 | 0.063 | 0.108 | 2.39 | 5 of 30 |
+| 3.0 | 1.2 | 24 | 0.057 | 0.056 | 0.101 | 2.23 | 4 of 30 |
+| 3.0 | 1.5 | 0 | 0.021 | 0.015 | 0.060 | 1.33 | 3 of 30 |
+| 3.0 | 1.5 | 6 | 0.015 | 0.011 | 0.057 | 1.25 | 3 of 30 |
+| 3.0 | 1.5 | 12 | 0.014 | 0.011 | 0.057 | 1.25 | 3 of 30 |
+| 3.0 | 1.5 | 24 | 0.014 | 0.011 | 0.056 | 1.24 | 3 of 30 |
 | 4.0 | 0.5 | 0 | 1.478 | 1.475 | 1.520 | 33.64 | 20 of 30 |
 | 4.0 | 0.5 | 6 | 0.555 | 0.555 | 0.600 | 13.28 | 19 of 30 |
 | 4.0 | 0.5 | 12 | 0.409 | 0.409 | 0.454 | 10.04 | 19 of 30 |
@@ -88,25 +117,33 @@ Other settings (mean alerts per household and day; the defaults are in bold):
 | 4.0 | 1.0 | 6 | 0.097 | 0.096 | 0.142 | 3.14 | 6 of 30 |
 | 4.0 | 1.0 | 12 | 0.084 | 0.083 | 0.129 | 2.85 | 6 of 30 |
 | 4.0 | 1.0 | 24 | 0.074 | 0.073 | 0.119 | 2.63 | 5 of 30 |
+| 4.0 | 1.2 | 0 | 0.076 | 0.072 | 0.117 | 2.60 | 5 of 30 |
+| 4.0 | 1.2 | 6 | 0.053 | 0.052 | 0.097 | 2.15 | 4 of 30 |
+| 4.0 | 1.2 | 12 | 0.049 | 0.048 | 0.093 | 2.06 | 4 of 30 |
+| 4.0 | 1.2 | 24 | 0.044 | 0.043 | 0.088 | 1.95 | 4 of 30 |
+| 4.0 | 1.5 | 0 | 0.012 | 0.009 | 0.054 | 1.19 | 3 of 30 |
+| 4.0 | 1.5 | 6 | 0.009 | 0.007 | 0.052 | 1.16 | 3 of 30 |
+| 4.0 | 1.5 | 12 | 0.009 | 0.007 | 0.052 | 1.16 | 3 of 30 |
+| 4.0 | 1.5 | 24 | 0.009 | 0.007 | 0.052 | 1.16 | 3 of 30 |
 
 ## Persistence as the prediction
 
 The prediction for a half hour is the reading of the half hour before, without an interval. It is as spiky as the consumption itself, so it shows what a forecast that follows every peak would do (999,283 forecasts).
 
-Alerts per household and day for the defaults (high-ratio = 2.0, floor-kwh = 1.0,
-cooldown = 24 h, min-samples = 7), mean over households:
+Alerts per household and day for the defaults (high-ratio = 2.0, floor-kwh = 1.5,
+cooldown = 6 h, min-samples = 7), mean over households:
 
 | Rule | Alerts per household and day |
 | --- | --- |
 | absolute rule | 0.462 (median 0.035, max 4.666) |
-| relative rule on its own, no cooldown | 0.788 (median 0.619, max 3.700) |
-| relative rule on its own, with cooldown | 0.281 (median 0.309, max 0.723) |
-| added by the relative rule on top of the absolute rule (with cooldown) | 0.264 (median 0.304, max 0.624) |
-| both rules, as the decision service runs them | 0.726 (median 0.356, max 5.059) |
+| relative rule on its own, no cooldown | 0.277 (median 0.142, max 1.883) |
+| relative rule on its own, with cooldown | 0.158 (median 0.078, max 1.030) |
+| added by the relative rule on top of the absolute rule (with cooldown) | 0.099 (median 0.061, max 0.487) |
+| both rules, as the decision service runs them | 0.561 (median 0.102, max 4.880) |
 
-Both rules together raise 1.57 times the alerts of the absolute rule
+Both rules together raise 1.21 times the alerts of the absolute rule
 alone. Households with at least one alert a week: 7 of 30 under the
-absolute rule, 19 of 30 under both.
+absolute rule, 13 of 30 under both.
 
 Other settings (mean alerts per household and day; the defaults are in bold):
 
@@ -119,7 +156,15 @@ Other settings (mean alerts per household and day; the defaults are in bold):
 | 2.0 | 1.0 | 0 | 0.788 | 0.645 | 1.107 | 2.40 | 19 of 30 |
 | 2.0 | 1.0 | 6 | 0.401 | 0.366 | 0.828 | 1.79 | 19 of 30 |
 | 2.0 | 1.0 | 12 | 0.341 | 0.318 | 0.780 | 1.69 | 19 of 30 |
-| **2.0** | **1.0** | **24** | 0.281 | 0.264 | 0.726 | 1.57 | 19 of 30 |
+| 2.0 | 1.0 | 24 | 0.281 | 0.264 | 0.726 | 1.57 | 19 of 30 |
+| 2.0 | 1.2 | 0 | 0.541 | 0.397 | 0.860 | 1.86 | 18 of 30 |
+| 2.0 | 1.2 | 6 | 0.292 | 0.249 | 0.711 | 1.54 | 17 of 30 |
+| 2.0 | 1.2 | 12 | 0.255 | 0.225 | 0.688 | 1.49 | 17 of 30 |
+| 2.0 | 1.2 | 24 | 0.216 | 0.193 | 0.656 | 1.42 | 16 of 30 |
+| 2.0 | 1.5 | 0 | 0.277 | 0.134 | 0.596 | 1.29 | 15 of 30 |
+| **2.0** | **1.5** | **6** | 0.158 | 0.099 | 0.561 | 1.21 | 13 of 30 |
+| 2.0 | 1.5 | 12 | 0.142 | 0.094 | 0.556 | 1.20 | 13 of 30 |
+| 2.0 | 1.5 | 24 | 0.122 | 0.084 | 0.546 | 1.18 | 13 of 30 |
 | 3.0 | 0.5 | 0 | 0.860 | 0.777 | 1.239 | 2.68 | 25 of 30 |
 | 3.0 | 0.5 | 6 | 0.472 | 0.443 | 0.905 | 1.96 | 23 of 30 |
 | 3.0 | 0.5 | 12 | 0.394 | 0.374 | 0.837 | 1.81 | 23 of 30 |
@@ -128,6 +173,14 @@ Other settings (mean alerts per household and day; the defaults are in bold):
 | 3.0 | 1.0 | 6 | 0.261 | 0.226 | 0.689 | 1.49 | 19 of 30 |
 | 3.0 | 1.0 | 12 | 0.235 | 0.208 | 0.670 | 1.45 | 19 of 30 |
 | 3.0 | 1.0 | 24 | 0.203 | 0.181 | 0.644 | 1.39 | 18 of 30 |
+| 3.0 | 1.2 | 0 | 0.303 | 0.220 | 0.682 | 1.48 | 18 of 30 |
+| 3.0 | 1.2 | 6 | 0.197 | 0.159 | 0.621 | 1.34 | 17 of 30 |
+| 3.0 | 1.2 | 12 | 0.182 | 0.150 | 0.612 | 1.32 | 17 of 30 |
+| 3.0 | 1.2 | 24 | 0.159 | 0.134 | 0.597 | 1.29 | 16 of 30 |
+| 3.0 | 1.5 | 0 | 0.163 | 0.079 | 0.542 | 1.17 | 13 of 30 |
+| 3.0 | 1.5 | 6 | 0.110 | 0.064 | 0.526 | 1.14 | 12 of 30 |
+| 3.0 | 1.5 | 12 | 0.103 | 0.062 | 0.525 | 1.13 | 12 of 30 |
+| 3.0 | 1.5 | 24 | 0.091 | 0.058 | 0.520 | 1.12 | 12 of 30 |
 | 4.0 | 0.5 | 0 | 0.470 | 0.415 | 0.877 | 1.90 | 23 of 30 |
 | 4.0 | 0.5 | 6 | 0.294 | 0.269 | 0.731 | 1.58 | 22 of 30 |
 | 4.0 | 0.5 | 12 | 0.259 | 0.240 | 0.702 | 1.52 | 20 of 30 |
@@ -136,6 +189,14 @@ Other settings (mean alerts per household and day; the defaults are in bold):
 | 4.0 | 1.0 | 6 | 0.175 | 0.146 | 0.609 | 1.32 | 17 of 30 |
 | 4.0 | 1.0 | 12 | 0.162 | 0.138 | 0.600 | 1.30 | 17 of 30 |
 | 4.0 | 1.0 | 24 | 0.145 | 0.125 | 0.587 | 1.27 | 17 of 30 |
+| 4.0 | 1.2 | 0 | 0.186 | 0.131 | 0.593 | 1.28 | 17 of 30 |
+| 4.0 | 1.2 | 6 | 0.132 | 0.101 | 0.564 | 1.22 | 13 of 30 |
+| 4.0 | 1.2 | 12 | 0.124 | 0.098 | 0.560 | 1.21 | 13 of 30 |
+| 4.0 | 1.2 | 24 | 0.112 | 0.090 | 0.552 | 1.19 | 13 of 30 |
+| 4.0 | 1.5 | 0 | 0.105 | 0.050 | 0.512 | 1.11 | 9 of 30 |
+| 4.0 | 1.5 | 6 | 0.077 | 0.042 | 0.505 | 1.09 | 9 of 30 |
+| 4.0 | 1.5 | 12 | 0.074 | 0.041 | 0.504 | 1.09 | 9 of 30 |
+| 4.0 | 1.5 | 24 | 0.067 | 0.039 | 0.501 | 1.08 | 9 of 30 |
 
 ## Per household (defaults)
 
@@ -143,33 +204,33 @@ Alerts per day: absolute rule, added by the relative rule, both; first with the 
 
 | Household | Days | model: absolute | added by relative | both | persistence: absolute | added by relative | both |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MAC000034 | 813 | 0.616 | 0.355 | 0.972 | 4.666 | 0.392 | 5.059 |
-| MAC000024 | 814 | 0.228 | 0.583 | 0.811 | 2.308 | 0.624 | 2.933 |
-| MAC000003 | 738 | 0.310 | 0.450 | 0.760 | 2.744 | 0.623 | 3.366 |
-| MAC000032 | 813 | 0.086 | 0.577 | 0.663 | 1.695 | 0.602 | 2.298 |
-| MAC000025 | 814 | 0.000 | 0.328 | 0.328 | 0.053 | 0.537 | 0.590 |
-| MAC000023 | 814 | 0.000 | 0.309 | 0.309 | 0.055 | 0.489 | 0.545 |
-| MAC000010 | 521 | 0.029 | 0.211 | 0.240 | 1.026 | 0.566 | 1.592 |
-| MAC000030 | 814 | 0.016 | 0.200 | 0.216 | 0.241 | 0.334 | 0.575 |
-| MAC000002 | 504 | 0.052 | 0.133 | 0.185 | 0.067 | 0.433 | 0.500 |
-| MAC000035 | 813 | 0.012 | 0.169 | 0.181 | 0.572 | 0.440 | 1.012 |
-| MAC000021 | 814 | 0.000 | 0.140 | 0.140 | 0.116 | 0.329 | 0.445 |
-| MAC000011 | 494 | 0.002 | 0.134 | 0.136 | 0.055 | 0.397 | 0.452 |
-| MAC000008 | 543 | 0.000 | 0.133 | 0.133 | 0.083 | 0.391 | 0.474 |
-| MAC000007 | 522 | 0.002 | 0.115 | 0.117 | 0.042 | 0.454 | 0.497 |
-| MAC000026 | 814 | 0.002 | 0.114 | 0.117 | 0.096 | 0.318 | 0.414 |
-| MAC000029 | 814 | 0.000 | 0.096 | 0.096 | 0.011 | 0.150 | 0.161 |
-| MAC000018 | 814 | 0.000 | 0.036 | 0.036 | 0.027 | 0.173 | 0.200 |
-| MAC000020 | 814 | 0.000 | 0.023 | 0.023 | 0.001 | 0.155 | 0.156 |
-| MAC000009 | 526 | 0.000 | 0.015 | 0.015 | 0.010 | 0.289 | 0.299 |
-| MAC000033 | 813 | 0.000 | 0.011 | 0.011 | 0.001 | 0.036 | 0.037 |
-| MAC000019 | 813 | 0.000 | 0.010 | 0.010 | 0.000 | 0.060 | 0.060 |
-| MAC000012 | 514 | 0.000 | 0.010 | 0.010 | 0.000 | 0.014 | 0.014 |
-| MAC000022 | 814 | 0.000 | 0.009 | 0.009 | 0.000 | 0.047 | 0.047 |
-| MAC000004 | 660 | 0.000 | 0.003 | 0.003 | 0.000 | 0.002 | 0.002 |
-| MAC000028 | 670 | 0.000 | 0.003 | 0.003 | 0.000 | 0.007 | 0.007 |
-| MAC000027 | 814 | 0.000 | 0.001 | 0.001 | 0.000 | 0.060 | 0.060 |
+| MAC000034 | 813 | 0.616 | 0.063 | 0.679 | 4.666 | 0.214 | 4.880 |
+| MAC000024 | 814 | 0.228 | 0.220 | 0.448 | 2.308 | 0.487 | 2.795 |
+| MAC000003 | 738 | 0.310 | 0.051 | 0.362 | 2.744 | 0.248 | 2.991 |
+| MAC000032 | 813 | 0.086 | 0.091 | 0.177 | 1.695 | 0.122 | 1.817 |
+| MAC000002 | 504 | 0.052 | 0.022 | 0.074 | 0.067 | 0.073 | 0.141 |
+| MAC000010 | 521 | 0.029 | 0.035 | 0.063 | 1.026 | 0.343 | 1.369 |
+| MAC000035 | 813 | 0.012 | 0.042 | 0.054 | 0.572 | 0.259 | 0.831 |
+| MAC000030 | 814 | 0.016 | 0.038 | 0.054 | 0.241 | 0.166 | 0.407 |
+| MAC000023 | 814 | 0.000 | 0.016 | 0.016 | 0.055 | 0.179 | 0.235 |
+| MAC000007 | 522 | 0.002 | 0.013 | 0.015 | 0.042 | 0.090 | 0.132 |
+| MAC000021 | 814 | 0.000 | 0.014 | 0.014 | 0.116 | 0.108 | 0.224 |
+| MAC000026 | 814 | 0.002 | 0.010 | 0.012 | 0.096 | 0.125 | 0.221 |
+| MAC000011 | 494 | 0.002 | 0.008 | 0.010 | 0.055 | 0.107 | 0.162 |
+| MAC000018 | 814 | 0.000 | 0.007 | 0.007 | 0.027 | 0.044 | 0.071 |
+| MAC000008 | 543 | 0.000 | 0.006 | 0.006 | 0.083 | 0.107 | 0.190 |
+| MAC000025 | 814 | 0.000 | 0.002 | 0.002 | 0.053 | 0.189 | 0.242 |
 | MAC000013 | 617 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
 | MAC000016 | 406 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| MAC000009 | 526 | 0.000 | 0.000 | 0.000 | 0.010 | 0.042 | 0.051 |
+| MAC000004 | 660 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
 | MAC000006 | 760 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| MAC000012 | 514 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| MAC000019 | 813 | 0.000 | 0.000 | 0.000 | 0.000 | 0.001 | 0.001 |
+| MAC000027 | 814 | 0.000 | 0.000 | 0.000 | 0.000 | 0.001 | 0.001 |
+| MAC000020 | 814 | 0.000 | 0.000 | 0.000 | 0.001 | 0.010 | 0.011 |
+| MAC000022 | 814 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| MAC000028 | 670 | 0.000 | 0.000 | 0.000 | 0.000 | 0.001 | 0.001 |
+| MAC000029 | 814 | 0.000 | 0.000 | 0.000 | 0.011 | 0.049 | 0.060 |
+| MAC000033 | 813 | 0.000 | 0.000 | 0.000 | 0.001 | 0.004 | 0.005 |
 | MAC000036 | 337 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
