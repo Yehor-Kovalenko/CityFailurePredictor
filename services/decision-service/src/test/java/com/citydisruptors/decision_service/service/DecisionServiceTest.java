@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -260,6 +261,72 @@ class DecisionServiceTest {
 
         assertThat(redelivered).isSameAs(first);
         verify(producer, times(1)).publish(any(AlertCreatedEvent.class));
+    }
+
+    // ---------------------------------------------------------------
+    // Explanation: every alert says how the prediction compares with
+    // the household's typical value, when there is one worth comparing
+    // ---------------------------------------------------------------
+    @ParameterizedTest(name = "predicted={0} typical={1} -> {2}")
+    @CsvSource({
+            "2.0, 1.11,  80 % above the typical 1.11 kWh for this time of day",
+            "1.9, 1.896, about the typical 1.90 kWh for this time of day",
+            "2.0, 3.0,   33 % below the typical 3.00 kWh for this time of day",
+            "2.6, 5.2,   50 % below the typical 5.20 kWh for this time of day",
+            "2.6, 1.32,  97 % above the typical 1.32 kWh for this time of day",
+            "2.6, 1.3,   2.0 times the typical 1.30 kWh for this time of day",
+            "2.6, 0.05,  52.0 times the typical 0.05 kWh for this time of day",
+    })
+    void alertOfTheAbsoluteRuleSaysHowThePredictionComparesWithTheTypicalValue(
+            double predicted, double typical, String comparison
+    ) {
+        evaluate("MAC000008", TEN_PM, relative(predicted, typical, 7));
+
+        assertThat(publishedAlert().message())
+                .startsWith("Detected ")
+                .contains("Predicted kWh: " + predicted + ", confidence: null, range: [null, null], risk score: ")
+                .endsWith(". That is " + comparison);
+    }
+
+    @ParameterizedTest(name = "typical={0} samples={1}")
+    @CsvSource(value = {
+            "null, 30",     // the AI service has no typical value yet
+            "1.3, null",
+            "1.3, 6",       // too few readings behind the typical value
+            "0.0, 30",      // nothing to compare with
+            "0.004, 30",    // next to nothing: a percentage of it says nothing
+    }, nullValues = "null")
+    void alertHasNoComparisonWithoutATypicalValueWorthComparingWith(Double typical, Integer samples) {
+        evaluate("MAC000008", TEN_PM, relative(2.6, typical, samples));
+
+        assertThat(publishedAlert().message())
+                .doesNotContain("typical")
+                .matches("Detected CRITICAL electricity consumption risk for household MAC000008\\. "
+                        + "Predicted kWh: 2\\.6, confidence: null, range: \\[null, null], risk score: [0-9.]+");
+    }
+
+    @Test
+    void alertRaisedByTheRelativeRuleKeepsItsOwnComparisonAndGetsNoSecondOne() {
+        evaluate("MAC000008", TEN_PM, relative(1.0, 0.4, 10));
+
+        assertThat(publishedAlert().message())
+                .endsWith(". That is 2.5 times the 0.400 kWh this household typically uses in that half hour")
+                .doesNotContain("for this time of day");
+    }
+
+    @Test
+    void comparisonDoesNotDependOnTheRelativeRuleOrTheLocale() {
+        ReflectionTestUtils.setField(service, "relativeEnabled", false);
+        Locale previous = Locale.getDefault();
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"));
+
+        try {
+            evaluate("MAC000008", TEN_PM, relative(2.6, 0.4, 10));
+        } finally {
+            Locale.setDefault(previous);
+        }
+
+        assertThat(publishedAlert().message()).endsWith(". That is 6.5 times the typical 0.40 kWh for this time of day");
     }
 
     @Test

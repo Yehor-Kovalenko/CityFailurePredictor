@@ -25,6 +25,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class DecisionService {
 
+    private static final double MIN_TYPICAL_KWH_TO_COMPARE = 0.01;
+
     private final DecisionRepository repository;
     private final AlertProducer alertProducer;
 
@@ -286,7 +288,7 @@ public class DecisionService {
                 ", risk score: " + riskScore;
 
         if (!raisedByRelativeRule) {
-            return message;
+            return message + typicalComparison(reading);
         }
 
         return message + String.format(
@@ -295,6 +297,35 @@ public class DecisionService {
                 reading.predictedKwh() / reading.typicalKwh(),
                 reading.typicalKwh()
         );
+    }
+
+    /**
+     * One more sentence for an alert of the absolute rule: how the prediction compares
+     * with what this household typically uses at that time, e.g. "80 % above" or, for a
+     * large consumer, "33 % below". Empty when there is no typical value, too few
+     * readings behind it, or it is next to nothing and a percentage of it says nothing.
+     */
+    private String typicalComparison(PredictedReading reading) {
+        Double typical = reading.typicalKwh();
+        Integer samples = reading.typicalSamples();
+
+        if (typical == null || typical < MIN_TYPICAL_KWH_TO_COMPARE || samples == null || samples < relativeMinSamples) {
+            return "";
+        }
+
+        double ratio = reading.predictedKwh() / typical;
+        long percent = Math.round(Math.abs(ratio - 1) * 100);
+        String comparison;
+
+        if (ratio >= 2) {
+            comparison = String.format(Locale.ROOT, "%.1f times", ratio);
+        } else if (percent == 0) {
+            comparison = "about";
+        } else {
+            comparison = String.format(Locale.ROOT, "%d %% %s", percent, ratio > 1 ? "above" : "below");
+        }
+
+        return String.format(Locale.ROOT, ". That is %s the typical %.2f kWh for this time of day", comparison, typical);
     }
 
     private void validateBatch(PredictionGeneratedEvent batch) {
