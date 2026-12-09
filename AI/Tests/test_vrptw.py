@@ -15,6 +15,7 @@ from AI.Domain.Algorithms.VRPTW import (
     euclidean_distance,
     haversine_distance,
     nearest_neighbours,
+    replan,
     route_distance,
     route_is_feasible,
     route_schedule,
@@ -540,6 +541,90 @@ def test_max_vehicles_that_the_time_windows_rule_out_ends_with_an_error():
 
     routes, _ = VRPTW_ACO(d, [east, west], {**CONFIG, "max_vehicles": 2}, euclidean_distance).run()
     assert len(routes) == 2
+
+
+# ----------------------------
+# Re-planning
+# ----------------------------
+def van(name, x, y, *stops, at=0.0, load=0):
+    return [RouteStart(("van", name), x, y, start_time=at, start_load=load, on_the_road=True, name=name), *stops, depot()]
+
+
+def test_replan_holds_a_route_up_to_its_last_late_stop_and_plans_behind_it():
+    first = Customer(1, 80, 50, 1, 0, 10_000, 0)
+    missed = Customer(2, 60, 50, 1, 0, 100, 0)
+    after = Customer(3, 70, 50, 1, 0, 10_000, 0)
+    new = Customer(4, 55, 50, 1, 0, 10_000, 0)
+    route = van("crew", 50, 50, first, missed, after, at=90.0)
+
+    plans, new_plans, unassigned = replan(depot(), [route], [new], 10, Objective(), allow_new_vehicles=False)
+
+    # given: first at 120, missed at 140 (due 100). `new` lies before both, but only the part behind `missed` is open
+    assert [[c.id for c in plan[1:-1]] for plan in plans] == [[1, 2, 3, 4]]
+    assert plans[0][0] is route[0]
+    assert (new_plans, unassigned) == ([], [])
+    assert [arrival > c.due for c, arrival, _ in route_schedule(plans[0])] == [False, True, False, False]
+
+
+@pytest.mark.parametrize("name", [None, *OBJECTIVES])
+def test_replan_serves_every_stop_once_within_capacity_and_time_windows(name):
+    objective = OBJECTIVES[name]() if name else Objective()
+    capacity = 40
+
+    for seed in range(3):
+        customers = with_priorities(random_customers(36, seed, tight_windows=True), seed=seed)
+        remaining, new = customers[:24], customers[24:]
+
+        # what three vehicles were given by an ant, each already past its first stop
+        given = [
+            [RouteStart(("van", k), r[1].x, r[1].y, start_time=route_schedule(r, objective.time_fn)[0][2],
+                        start_load=r[1].demand, on_the_road=True), *r[2:]]
+            for k, r in enumerate(ant_routes(remaining, seed, objective.time_fn, capacity))
+        ]
+
+        as_given = [route[:] for route in given]
+        options = {"now": 30.0, "tabu": TabuSearch(20, 5), "neighbour_count": 6}
+
+        plans, new_plans, unassigned = replan(depot(), given, new, capacity, objective, **options)
+
+        served = [c.id for plan in plans + new_plans for c in plan[1:-1]]
+
+        assert given == as_given
+        assert sorted(served + [c.id for c, _ in unassigned]) == sorted(
+            [c.id for route in given for c in route[1:-1]] + [c.id for c in new]
+        )
+        assert [plan[0] for plan in plans] == [route[0] for route in given]
+        assert all(plan[0].start_time == 30.0 and not plan[0].on_the_road for plan in new_plans)
+
+        for plan in plans + new_plans:
+            assert route_is_feasible(plan, capacity, objective.time_fn)
+
+        # with nothing new to place, stops only move when that makes the plan cheaper
+        rearranged, _, _ = replan(depot(), given, [], capacity, objective, **options)
+        assert objective.cost(rearranged) <= objective.cost(given) + 1e-9
+
+
+def test_replan_reasons_tell_why_no_vehicle_took_a_customer():
+    route = van("crew", 60, 50, Customer(1, 70, 50, 6, 0, 10_000, 0), load=2)
+    heavy = Customer(2, 65, 50, 20, 0, 10_000, 0)
+    closed = Customer(3, 65, 90, 1, 0, 5, 0)
+    fits = Customer(4, 65, 50, 2, 0, 10_000, 0)
+
+    plans, new_plans, unassigned = replan(depot(), [route], [heavy, closed, fits], 10, Objective())
+
+    assert [c.id for c in plans[0][1:-1]] == [4, 1]
+    assert new_plans == []
+    assert [(c.id, reason) for c, reason in unassigned] == [(2, "capacity"), (3, "time_window")]
+
+    _, _, nobody = replan(depot(), [], [fits], 10, Objective(), allow_new_vehicles=False)
+    assert [(c.id, reason) for c, reason in nobody] == [(4, "no_vehicle")]
+
+
+def test_replan_rejects_a_vehicle_that_is_already_over_its_capacity():
+    route = van("crew", 60, 50, Customer(1, 70, 50, 6, 0, 10_000, 0), load=5)
+
+    with pytest.raises(InfeasibleInstanceError, match="crew"):
+        replan(depot(), [route], [], 10, Objective())
 
 
 # ----------------------------

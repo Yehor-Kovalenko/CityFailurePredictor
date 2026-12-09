@@ -1005,3 +1005,182 @@ class VRPTW_ACO:
 
                     self.pheromones[a][b] += deposit
 
+
+# ----------------------------
+# RE-PLANNING
+# ----------------------------
+NO_VEHICLE = "no_vehicle"
+CAPACITY = "capacity"
+TIME_WINDOW = "time_window"
+
+
+def replan(
+    depot, vehicle_routes, new_customers, capacity, objective,
+    now=0.0, allow_new_vehicles=True, tabu=None, neighbour_count=None,
+):
+    """
+    Fits new customers into a plan that is already being driven.
+
+    vehicle_routes: [start, *remaining stops, depot] per vehicle, where start
+    is a RouteStart at the vehicle's position with the time it is free from
+    and the capacity it has used.
+
+    A remaining stop that the given order already reaches too late stays where
+    it is, and so does everything before it on that route: the vehicle is
+    planned from its last late stop on. Everything behind that is open. New
+    customers go in one at a time, always the customer and the place that
+    raise the objective least, into a route or (when allowed) into a new
+    vehicle that leaves the depot at `now`. 2-opt and relocation then go over
+    the open stops; a stop only moves when that lowers the objective.
+
+    Returns (routes of the vehicles in the given order, routes of the new
+    vehicles, [(customer, reason)] for new customers that fit nowhere).
+    """
+    tabu = tabu or TabuSearch()
+    pending = list(new_customers)
+
+    _validate_replan(depot, vehicle_routes, pending, capacity)
+
+    held_stops = []
+    routes = []
+
+    for route in vehicle_routes:
+        held, open_route = _resume_after_late_stops(route, objective.time_fn)
+        held_stops.append(held)
+        routes.append(open_route)
+
+    resumed = [route[0] for route in routes]
+    new_start = RouteStart(("new vehicle",), depot.x, depot.y, start_time=now)
+    open_stops = [c for route in routes for c in route[1:-1]] + pending
+
+    distance_fn, time_fn = precomputed(
+        [depot, new_start, *resumed, *open_stops], objective.distance_fn,
+        None if objective.time_fn is objective.distance_fn else objective.time_fn,
+    )
+    search = Objective(distance_fn, time_fn, objective.priority_weight, objective.vehicle_cost)
+
+    neighbours = None
+    if search.exact and neighbour_count:
+        neighbours = nearest_neighbours(open_stops, distance_fn, neighbour_count)
+
+    spare_vehicle = [new_start, depot] if allow_new_vehicles else None
+
+    while True:
+        inserted = _insert_cheapest(pending, routes, capacity, search, spare_vehicle)
+
+        routes = [two_opt(route, capacity, search, neighbours) for route in routes]
+        routes = tabu.optimize(routes, capacity, search, neighbours)
+        routes = [two_opt(route, capacity, search, neighbours) for route in routes]
+
+        # Another round only when the last one placed somebody: the moves may have made room.
+        if not inserted or not pending:
+            break
+
+    by_start = {id(route[0]): route for route in routes}
+
+    vehicle_plans = [
+        [given[0], *held, *by_start[id(start)][1:]]
+        for given, held, start in zip(vehicle_routes, held_stops, resumed)
+    ]
+    new_plans = [route for route in routes if route[0] is new_start]
+
+    spare = [capacity - route_load(route) for route in routes] + ([capacity] if allow_new_vehicles else [])
+    unassigned = [(customer, _unassigned_reason(customer, spare)) for customer in pending]
+
+    return vehicle_plans, new_plans, unassigned
+
+
+def _validate_replan(depot, vehicle_routes, new_customers, capacity):
+    stops = [c for route in vehicle_routes for c in route[1:-1]] + new_customers
+    ids = [depot.id] + [route[0].id for route in vehicle_routes] + [c.id for c in stops]
+
+    if len(set(ids)) != len(ids):
+        raise InfeasibleInstanceError("Stop ids must be unique and differ from the depot id")
+
+    overloaded = [route[0].name for route in vehicle_routes if route_load(route) > capacity]
+    if overloaded:
+        raise InfeasibleInstanceError(
+            f"Load and remaining stops exceed vehicle capacity {capacity} for vehicles {overloaded}"
+        )
+
+
+def _resume_after_late_stops(route, time_fn):
+    """
+    (stops that stay as they are, route that is still open to planning).
+
+    Without a late stop the route is open as it is. Otherwise it is held up to
+    its last late stop, and the open part starts there when that stop is done.
+    """
+    schedule = route_schedule(route, time_fn)
+    late = [p for p, (customer, arrival, _) in enumerate(schedule, start=1) if arrival > customer.due]
+
+    if not late:
+        return [], route[:]
+
+    last = late[-1]
+    held = route[1:last + 1]
+
+    start = RouteStart(
+        ("resume", route[0].id), held[-1].x, held[-1].y,
+        start_time=schedule[last - 1][2],
+        start_load=route_load(route[:last + 1] + route[-1:]),
+        on_the_road=True,
+    )
+
+    return held, [start, *route[last + 1:]]
+
+
+def _insert_cheapest(pending, routes, capacity, objective, spare_vehicle):
+    """
+    Moves customers from pending into routes for as long as one fits, each
+    time the customer and the place that raise the objective least; a copy of
+    spare_vehicle becomes a new route when that is the cheapest place.
+    Returns how many customers found a place.
+    """
+    inserted = 0
+
+    while pending:
+        candidates = routes + ([spare_vehicle] if spare_vehicle else [])
+        profiles = [RouteProfile(route, objective) for route in candidates]
+        costs = [objective.route_cost(route, capacity) for route in candidates]
+        loads = [route_load(route) for route in candidates]
+
+        best = None
+        best_delta = float("inf")
+
+        for customer in pending:
+            for k, route in enumerate(candidates):
+                if loads[k] + customer.demand > capacity:
+                    continue
+
+                for p in range(1, len(route)):
+                    delta = insertion_delta(customer, route, p, profiles[k], costs[k], capacity, objective, best_delta)
+
+                    if delta is not None:
+                        best_delta = delta
+                        best = (customer, k, p)
+
+        if best is None:
+            break
+
+        customer, k, p = best
+
+        if k == len(routes):
+            routes.append(spare_vehicle[:])
+
+        routes[k].insert(p, customer)
+        pending.remove(customer)
+        inserted += 1
+
+    return inserted
+
+
+def _unassigned_reason(customer, spare_capacities):
+    """Why none of the vehicles that were tried (a new one included, when allowed) took the customer."""
+    if not spare_capacities:
+        return NO_VEHICLE
+
+    if all(customer.demand > spare for spare in spare_capacities):
+        return CAPACITY
+
+    return TIME_WINDOW
