@@ -5,41 +5,44 @@ import {
   UpdateIncidentStatusRequest,
   IncidentStatus,
   IncidentType, Notification,
+  ForecastPoint,
 } from "../types";
 import { clearStoredSession, getStoredSession } from "./authStorage";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:9191";
 
-class IncidentService {
-  private api: AxiosInstance;
+function createApiClient(): AxiosInstance {
+  const api = axios.create({
+    baseURL: API_BASE_URL,
+    withCredentials: true,
+    headers: {
+      "Content-Type": "application/json",
+    },
+  });
 
-  constructor() {
-    this.api = axios.create({
-      baseURL: API_BASE_URL,
-      withCredentials: true,
-      headers: {
-        "Content-Type": "application/json",
-      },
-    });
+  api.interceptors.request.use((config) => {
+    const session = getStoredSession();
+    if (session?.accessToken) {
+      config.headers.Authorization = `Bearer ${session.accessToken}`;
+    }
+    return config;
+  });
 
-    this.api.interceptors.request.use((config) => {
-      const session = getStoredSession();
-      if (session?.accessToken) {
-        config.headers.Authorization = `Bearer ${session.accessToken}`;
+  api.interceptors.response.use(
+    (response) => response,
+    (error) => {
+      if (error?.response?.status === 401) {
+        clearStoredSession();
       }
-      return config;
-    });
+      return Promise.reject(error);
+    },
+  );
 
-    this.api.interceptors.response.use(
-      (response) => response,
-      (error) => {
-        if (error?.response?.status === 401) {
-          clearStoredSession();
-        }
-        return Promise.reject(error);
-      },
-    );
-  }
+  return api;
+}
+
+class IncidentService {
+  private api = createApiClient();
 
   async createIncident(request: CreateIncidentRequest): Promise<Incident> {
     const response = await this.api.post<Incident>("/incidents", request);
@@ -94,35 +97,7 @@ class IncidentService {
 }
 
 class NotificationService {
-  private api: AxiosInstance;
-
-  constructor() {
-    this.api = axios.create({
-      baseURL: API_BASE_URL,
-      withCredentials: true,
-      headers: {
-        "Content-Type": "application/json",
-      },
-    });
-
-    this.api.interceptors.request.use((config) => {
-      const session = getStoredSession();
-      if (session?.accessToken) {
-        config.headers.Authorization = `Bearer ${session.accessToken}`;
-      }
-      return config;
-    });
-
-    this.api.interceptors.response.use(
-        (response) => response,
-        (error) => {
-          if (error?.response?.status === 401) {
-            clearStoredSession();
-          }
-          return Promise.reject(error);
-        },
-    );
-  }
+  private api = createApiClient();
 
   async getNotifications(): Promise<Notification[]> {
     const response = await this.api.get<Notification[]>("/notifications");
@@ -155,5 +130,27 @@ class NotificationService {
   }
 }
 
+class ForecastService {
+  private api = createApiClient();
+
+  // The trailing slash is deliberate: the gateway opens only paths below
+  // "/decision/households/" to ROLE_USER.
+  async getHouseholds(query?: string): Promise<string[]> {
+    const response = await this.api.get<string[]>("/decision/households/", {
+      params: query ? { q: query } : {},
+    });
+    return response.data;
+  }
+
+  async getHouseholdForecast(householdId: string, limit?: number): Promise<ForecastPoint[]> {
+    const response = await this.api.get<ForecastPoint[]>(
+      `/decision/households/${encodeURIComponent(householdId)}/forecast`,
+      { params: limit ? { limit } : {} },
+    );
+    return response.data;
+  }
+}
+
 export const incidentService = new IncidentService();
 export const notificationService = new NotificationService();
+export const forecastService = new ForecastService();
