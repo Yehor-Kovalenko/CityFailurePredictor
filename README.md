@@ -468,6 +468,15 @@ The AI Service consumes raw electricity measurements from Kafka, performs infere
 
 Generated predictions are automatically evaluated by the Decision Service. High-risk predictions result in alert creation and notification generation.
 
+The Decision Service rates every prediction twice and keeps the higher level:
+
+- **absolute rule** - the same thresholds for every household (`app.decision.thresholds.*`, 1.2 / 1.8 / 2.5 kWh per half hour for the forecast or the upper end of its interval);
+- **relative rule** - the forecast against what this household typically uses in that half hour of the day: HIGH from 2 times, CRITICAL from 3 times the typical value (`app.decision.relative.high-ratio`, `critical-ratio`), only when the forecast is at least `floor-kwh` (1.0 kWh) and the typical value has at least `min-samples` (7) readings behind it. Alerts that only this rule raises are limited to one per household and `cooldown` (24 hours, counted between the predicted half hours); the decision is still stored with its level.
+
+The typical value comes with the prediction (`predictions[].typicalKwh`, `typicalSamples`): the AI Service keeps, per household and half hour of the day (48 slots, UTC), an exponentially weighted mean of the readings (`typical.smoothing` in `AI/Domain/Resources/Configs/electricity/inference_config.json`). It lives in memory, so **after a restart of the AI Service the relative rule is silent for `min-samples` days**, until every slot has been seen often enough again; the cooldown of the Decision Service is in memory too and starts over after its restart.
+
+Floor and cooldown were set from measured alert volumes (`AI/Evaluation/ELECTRICITY_ALERT_REPORT.md`, 30 households of `datasets/sample/LCL-June2015v2_0.csv`): with the shipped model the relative rule adds about one alert per household and week (0.14 per day) to the 0.045 per household and day of the absolute rule. That is still four times the volume of the absolute rule alone, which with this model hardly ever fires.
+
 ---
 
 # 🚦 Traffic Forecasting and Anomaly Detection

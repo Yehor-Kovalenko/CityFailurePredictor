@@ -8,7 +8,9 @@ def to_java_instant(dt):
 class PredictionEventMapper:
 
     @staticmethod
-    def from_energy_result(reading, inference_result: dict) -> dict:
+    def from_energy_result(reading, inference_result: dict, typical: tuple | None = None) -> dict:
+        """typical: (kWh, number of readings) the household usually has in the predicted half hour."""
+
         # Consumption cannot be negative and the decision service rejects such events.
         predicted_kwh = max(0.0, float(inference_result["next_prediction"]))
 
@@ -38,7 +40,9 @@ class PredictionEventMapper:
                     "predictedKwh": predicted_kwh,
                     "confidence": confidence,
                     "lowerBoundKwh": lower_bound,
-                    "upperBoundKwh": upper_bound
+                    "upperBoundKwh": upper_bound,
+                    "typicalKwh": typical[0] if typical else None,
+                    "typicalSamples": typical[1] if typical else None,
                 }
             ]
         }
