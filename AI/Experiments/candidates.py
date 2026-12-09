@@ -67,4 +67,9 @@ CANDIDATES = {candidate.name: candidate for candidate in (
     Candidate("shipped_retrained", "Shipped recipe, retrained on the protocol split", "shipped", _BOOSTED,
               "fit_predict_shipped_style", one_step_only=True),
     Candidate("xgb", "XGBoost, global, rich features", "boosted", _BOOSTED, "fit_predict_rich", "variants"),
+    Candidate("lstm", "LSTM", "neural", "AI.Experiments.lstm", "fit_predict", "variants"),
+    Candidate("patchtst", "PatchTST-style", "neural", "AI.Experiments.patchtst", "fit_predict", "variants"),
+    Candidate("dlinear", "DLinear", "neural", "AI.Experiments.linear_mlp", "fit_predict_dlinear", "variants"),
+    Candidate("tide", "TiDE-style", "neural", "AI.Experiments.linear_mlp", "fit_predict_tide", "variants"),
+    Candidate("efficanet", "EffiCANet-style", "neural", "AI.Experiments.efficanet", "fit_predict", "variants"),
 )}
