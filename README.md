@@ -543,6 +543,8 @@ Settings live in `AI/Domain/Resources/Configs/traffic/inference_config.json` (`a
 }
 ```
 
+When a `TRAFFIC_ANOMALY_SURGE` or `TRAFFIC_ANOMALY_DROP` alert is raised for a junction with a `junctionLocation`, the Decision Service asks the Incident Service for the incidents people reported (`GET /incidents/all`, Feign over mutual TLS like the Reporting Service) and counts the open ones (`OPEN`, `IN_PROGRESS`) within `app.decision.traffic.incident-lookup.radius-km` (1 km, great-circle distance; incident coordinates are `x` = latitude, `y` = longitude). The alert message ends with `N reported incident(s) within 1.0 km.` and one or more make the alert `CRITICAL`. The lookup is an extra and cannot hold an alert up: one attempt with a connect and a read timeout of `timeout-ms` (1500), no retry; on any failure the alert goes out without the sentence and the Incident Service is not asked again for `pause-after-failure` (30 s). An incident whose coordinates cannot be read is logged and not counted. `app.decision.traffic.incident-lookup.enabled=false` switches the lookup off and no client is created.
+
 `anomalyScore` keeps its meaning (signed distance from the forecast in forecast standard deviations). `pValue` is `null` while the old rule is in use, `junctionLocation` is `null` for a junction without coordinates in the config.
 
 `observation` is `null` when there was no forecast for the hour of the reading (the first readings of a junction, or after a gap).
