@@ -496,10 +496,22 @@ For every reading the AI Service forecasts the next hour for that junction with 
 
 | Signal | Meaning |
 | :--- | :--- |
-| `observation.anomaly` + `anomalyType` | The measured volume is far from the forecast made for that hour: `SURGE` (an unexpected jam) or `DROP` (traffic stopped arriving). "Far" is at least `z_threshold` forecast standard deviations and at least `min_relative_deviation` of the expected value. |
+| `observation.anomaly` + `anomalyType` | The measured volume is far from the forecast made for that hour: `SURGE` (an unexpected jam) or `DROP` (traffic stopped arriving). |
 | `predictions[].congestionExpected` | The forecast for the next hour reaches the congestion threshold of the junction. |
 
-Thresholds live in `AI/Domain/Resources/Configs/traffic/inference_config.json` (`anomaly` section). The Decision Service turns the signals into `TRAFFIC_ANOMALY_SURGE`, `TRAFFIC_ANOMALY_DROP` and `TRAFFIC_CONGESTION_EXPECTED` alerts; expected congestion is alerted once when it starts.
+"Far" is decided per junction by an online conformal test (`AI/Domain/Algorithms/traffic_anomaly.py`):
+
+- the score of a reading is `|observed - expected| / max(expected, scale_floor)`, so a junction with 8 vehicles an hour and one with 70 are measured on the same relative scale;
+- the score is compared with the last `window` scores of the same junction: `p = (1 + number of scores >= this one) / (n + 1)`. The reading is an anomaly when `p <= alpha` **and** it is at least `min_relative_deviation` of the expected value away;
+- the score of a flagged reading is left out of the window, so one jam does not hide the next. After `max_consecutive_excluded` flagged readings in a row, or when the share `max_excluded_share` (default: `alpha`) of the window has been left out, scores are added again: a lasting change of level is absorbed, and the false-alarm rate cannot creep up;
+- a reading in the opposite direction right after an anomaly is the end of that anomaly, not a new one;
+- until a junction has `ceil(1/alpha) - 1` scores (`min_calibration`) the old rule is used: at least `z_threshold` forecast standard deviations (one constant stored with the weights) and `min_relative_deviation` away. `observation.detector` says which rule judged the reading (`conformal` or `zscore`), `observation.pValue` is the conformal p-value.
+
+Without real anomalies between `24 * alpha` and `24 * (alpha + max_excluded_share)` readings per junction and day get `p <= alpha`; `min_relative_deviation` removes those that are too small to matter. The p-value is exact only if forecast errors are exchangeable, which hourly traffic is not, so the rate is measured rather than assumed.
+
+Once a junction is warm, the published 95 % interval of the forecast is `expected ± q95 * max(expected, scale_floor)`, where `q95` is the conformal 95 % quantile of the calibration scores, instead of the constant standard deviation. The detector state lives in memory: after a restart every junction starts with the old rule again.
+
+Settings live in `AI/Domain/Resources/Configs/traffic/inference_config.json` (`anomaly` section; `"method": "zscore"` switches the conformal test off). `junction_locations` in the same file gives every forecast its `junctionLocation`. The Decision Service turns the signals into `TRAFFIC_ANOMALY_SURGE`, `TRAFFIC_ANOMALY_DROP` and `TRAFFIC_CONGESTION_EXPECTED` alerts; expected congestion is alerted once when it starts.
 
 ```json
 {
@@ -507,16 +519,20 @@ Thresholds live in `AI/Domain/Resources/Configs/traffic/inference_config.json` (
   "generatedAt": "2017-03-06T09:00:02Z", "modelType": "xgboost", "modelVersion": "2026-06-14_13-36-24",
   "observation": {
     "timestamp": "2017-03-06T09:00:00Z", "vehicles": 95.0, "expectedVehicles": 27.7,
-    "lowerBoundVehicles": 22.8, "upperBoundVehicles": 32.7,
-    "anomaly": true, "anomalyType": "SURGE", "anomalyScore": 26.658
+    "lowerBoundVehicles": 14.1, "upperBoundVehicles": 41.3,
+    "anomaly": true, "anomalyType": "SURGE", "anomalyScore": 26.658,
+    "pValue": 0.001387, "detector": "conformal"
   },
   "predictions": [{
     "targetTimestamp": "2017-03-06T10:00:00Z", "predictedVehicles": 73.9, "confidence": 0.95,
-    "lowerBoundVehicles": 68.9, "upperBoundVehicles": 78.8,
-    "congestionThreshold": 30.0, "congestionExpected": true
+    "lowerBoundVehicles": 37.7, "upperBoundVehicles": 110.1,
+    "congestionThreshold": 30.0, "congestionExpected": true,
+    "junctionLocation": {"lat": 51.7694, "lon": 19.4671}
   }]
 }
 ```
+
+`anomalyScore` keeps its meaning (signed distance from the forecast in forecast standard deviations). `pValue` is `null` while the old rule is in use, `junctionLocation` is `null` for a junction without coordinates in the config.
 
 `observation` is `null` when there was no forecast for the hour of the reading (the first readings of a junction, or after a gap).
 
