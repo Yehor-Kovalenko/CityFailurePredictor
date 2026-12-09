@@ -13,7 +13,14 @@ from AI.Orchestration.kafka_consumer import ElectricityReadingKafkaConsumer, Tra
 from AI.Orchestration.kafka_prediction_producer import PredictionKafkaProducer
 from AI.Orchestration.prediction_pipeline import ElectricityPredictionPipeline
 from AI.Orchestration.request_manager import RequestManager
-from AI.Orchestration.routes_api import RouteOptimizationRequest, RouteOptimizationResponse, optimize_routes
+from AI.Orchestration.routes_api import (
+    RouteOptimizationRequest,
+    RouteOptimizationResponse,
+    RouteReplanRequest,
+    RouteReplanResponse,
+    optimize_routes,
+    replan_routes,
+)
 from AI.Orchestration.traffic_pipeline import TrafficPredictionPipeline
 
 logging.basicConfig(
@@ -80,7 +87,15 @@ def health():
 @app.post("/routes/optimize", response_model=RouteOptimizationResponse)
 def routes_optimize(body: RouteOptimizationRequest):
     try:
-        return optimize_routes(request_manager, body)
+        return optimize_routes(request_manager, body, traffic_pipeline.latest_forecasts)
+    except InfeasibleInstanceError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/routes/replan", response_model=RouteReplanResponse)
+def routes_replan(body: RouteReplanRequest):
+    try:
+        return replan_routes(request_manager, body, traffic_pipeline.latest_forecasts)
     except InfeasibleInstanceError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

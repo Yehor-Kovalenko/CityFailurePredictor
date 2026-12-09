@@ -117,7 +117,7 @@ public class RouteAuthorizationService {
         /*
          * Decision Service: forecasts of a household, read-only
          */
-        if (path.startsWith("/decision/households/")) {
+        if (path.equals("/decision/households") || path.startsWith("/decision/households/")) {
             return method == HttpMethod.GET;
         }
 
