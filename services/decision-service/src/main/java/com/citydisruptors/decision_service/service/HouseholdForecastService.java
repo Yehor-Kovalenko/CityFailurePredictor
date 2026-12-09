@@ -33,7 +33,7 @@ public class HouseholdForecastService {
     @Transactional(readOnly = true)
     public List<String> findHouseholdIds(String query) {
         String prefix = query == null ? "" : query.trim();
-        return repository.findHouseholdIds(escapeLike(prefix) + "%", PageRequest.of(0, MAX_HOUSEHOLDS));
+        return repository.findHouseholdIdsByPrefix(prefix, PageRequest.of(0, MAX_HOUSEHOLDS));
     }
 
     /**
@@ -58,13 +58,5 @@ public class HouseholdForecastService {
             }
         }
         return forecast.reversed();
-    }
-
-    private static String escapeLike(String value) {
-        String escape = DecisionRepository.LIKE_ESCAPE;
-        return value
-                .replace(escape, escape + escape)
-                .replace("%", escape + "%")
-                .replace("_", escape + "_");
     }
 }

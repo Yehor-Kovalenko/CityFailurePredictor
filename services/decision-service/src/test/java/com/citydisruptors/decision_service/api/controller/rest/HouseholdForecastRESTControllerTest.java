@@ -147,16 +147,20 @@ class HouseholdForecastRESTControllerTest {
         save("FCT000003", T0.plusSeconds(1800), T0, 1.0);
         save("FCU000001", T0, T0, 1.0);
         save("FCT_00001", T0, T0, 1.0);
+        save("FCT!00001", T0, T0, 1.0);
 
-        mockMvc.perform(get("/decision/households").param("q", "FCT"))
+        // Binary order of H2; PostgreSQL orders by the collation of the database.
+        mockMvc.perform(get("/decision/households").param("q", "FCT0"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", contains("FCT000003", "FCT000020", "FCT_00001")));
+                .andExpect(jsonPath("$", contains("FCT000003", "FCT000020")));
         mockMvc.perform(get("/decision/households/").param("q", "fct0000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", contains("FCT000003", "FCT000020")));
-        // "_" and "%" are literal characters of the prefix, not wildcards.
+        // "_", "%" and the escape character "!" are literal characters of the prefix, not wildcards.
         mockMvc.perform(get("/decision/households").param("q", "FCT_"))
                 .andExpect(jsonPath("$", contains("FCT_00001")));
+        mockMvc.perform(get("/decision/households").param("q", "FCT!"))
+                .andExpect(jsonPath("$", contains("FCT!00001")));
         mockMvc.perform(get("/decision/households").param("q", "%"))
                 .andExpect(jsonPath("$", hasSize(0)));
     }

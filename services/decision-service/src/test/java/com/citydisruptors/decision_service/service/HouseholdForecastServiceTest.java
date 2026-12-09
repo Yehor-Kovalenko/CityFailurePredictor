@@ -75,20 +75,20 @@ class HouseholdForecastServiceTest {
 
     @ParameterizedTest
     @CsvSource(value = {
-            "NULL | %",
-            "'' | %",
-            "'  ' | %",
-            "MAC | MAC%",
-            "' MAC00 ' | MAC00%",
-            "50%_!a | 50!%!_!!a%"
+            "NULL | ''",
+            "'' | ''",
+            "'  ' | ''",
+            "MAC | MAC",
+            "' MAC00 ' | MAC00"
     }, delimiter = '|', nullValues = "NULL")
-    void turnsTheQueryIntoAnEscapedPrefixPatternAndCapsTheList(String query, String expectedPattern) {
-        when(repository.findHouseholdIds(anyString(), any())).thenReturn(List.of("MAC000002"));
+    void asksForOneCappedPageOfHouseholdsWithTheTrimmedPrefix(String query, String expectedPrefix) {
+        when(repository.findHouseholdIdsByPrefix(anyString(), any())).thenReturn(List.of("MAC000002"));
 
         assertThat(service.findHouseholdIds(query)).containsExactly("MAC000002");
 
         ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
-        verify(repository).findHouseholdIds(eq(expectedPattern), pageable.capture());
+        verify(repository).findHouseholdIdsByPrefix(eq(expectedPrefix), pageable.capture());
+        assertThat(pageable.getValue().getPageNumber()).isZero();
         assertThat(pageable.getValue().getPageSize()).isEqualTo(HouseholdForecastService.MAX_HOUSEHOLDS);
     }
 

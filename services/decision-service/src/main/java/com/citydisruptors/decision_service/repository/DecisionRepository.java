@@ -20,14 +20,21 @@ public interface DecisionRepository extends JpaRepository<Decision, UUID> {
 
     List<Decision> findByCreatedAtBetween(Instant from, Instant to);
 
-    String LIKE_ESCAPE = "!";
-
     /** At most one page of a household's decisions, latest target timestamp first. */
     List<Decision> findByHouseholdIdOrderByTargetTimestampDescCreatedAtDesc(String householdId, Pageable pageable);
 
-    /** At most one page of distinct household ids matching a LIKE pattern escaped with {@link #LIKE_ESCAPE}. */
+    /** At most one page of distinct household ids matching a LIKE pattern in which "!" is the escape character. */
     @Query("select distinct d.householdId from Decision d"
-            + " where lower(d.householdId) like lower(:pattern) escape '" + LIKE_ESCAPE + "'"
+            + " where lower(d.householdId) like lower(:pattern) escape '!'"
             + " order by d.householdId")
-    List<String> findHouseholdIds(@Param("pattern") String pattern, Pageable pageable);
+    List<String> findHouseholdIdsLike(@Param("pattern") String pattern, Pageable pageable);
+
+    /** At most one page of distinct, sorted household ids that start with {@code prefix}, ignoring case. */
+    default List<String> findHouseholdIdsByPrefix(String prefix, Pageable pageable) {
+        String escaped = prefix
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+        return findHouseholdIdsLike(escaped + "%", pageable);
+    }
 }
