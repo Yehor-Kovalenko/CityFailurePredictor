@@ -317,8 +317,13 @@ def test_traffic_slows_the_remaining_route_down(manager):
         "vehicles": [vehicle("crew", junction_lon - 0.01, lat, stop("east", junction_lon + 0.02, lat), at=10.0)],
     }
 
-    free = replan_routes(manager, RouteReplanRequest(**payload))
-    jammed = replan_routes(manager, RouteReplanRequest(**payload, useTraffic=True), forecasts(junction_1=1.5))
+    latest = forecasts(junction_1=1.5)
+
+    free = replan_routes(manager, RouteReplanRequest(**payload), latest)
+    assert latest.calls == 0
+
+    jammed = replan_routes(manager, RouteReplanRequest(**payload, useTraffic=True), latest)
+    assert latest.calls == 1
 
     assert not free.trafficApplied and jammed.trafficApplied
     assert jammed.totalDistance == free.totalDistance
