@@ -4,14 +4,18 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from AI.Orchestration.forecast_monitor import ForecastMonitor
+from AI.Orchestration.forecast_monitor import (
+    FALLBACK_MODEL_TYPE,
+    FALLBACK_MODEL_VERSION,
+    ForecastMonitor,
+)
 
 T0 = datetime(2017, 3, 6, tzinfo=timezone.utc)
 HOUR = timedelta(hours=1)
 
 
 def monitor(**settings):
-    settings = {"window": 4, "min_pairs": 2, "min_entities": 1, **settings}
+    settings = {"window": 4, "min_pairs": 2, "min_entities": 1, "hold_windows": 0, **settings}
     return ForecastMonitor("traffic", HOUR, **settings)
 
 
@@ -197,6 +201,7 @@ def test_state_of_one_entity_is_small_and_does_not_grow():
     {"min_entities": 0},
     {"margin": 1.0},
     {"margin": -0.1},
+    {"hold_windows": -1},
 ])
 def test_settings_that_can_never_work_are_rejected(settings):
     with pytest.raises(ValueError):
@@ -207,14 +212,16 @@ def test_settings_come_from_the_monitoring_section_with_stream_defaults():
     default = ForecastMonitor.from_settings("traffic", HOUR, None, window=24, min_pairs=12, min_entities=2)
     assert (default.window, default.min_pairs, default.min_entities) == (24, 12, 2)
     assert default.margin == 0.10 and default.fallback_enabled is False
+    assert default.hold_windows == 7
 
     custom = ForecastMonitor.from_settings(
         "traffic", HOUR,
-        {"window": 6, "min_pairs": 3, "min_entities": 4, "margin": 0.2, "fallback_enabled": True, "future": 1},
+        {"window": 6, "min_pairs": 3, "min_entities": 4, "margin": 0.2, "hold_windows": 2,
+         "fallback_enabled": True, "future": 1},
         window=24, min_pairs=12, min_entities=2,
     )
     assert (custom.window, custom.min_pairs, custom.min_entities, custom.margin) == (6, 3, 4, 0.2)
-    assert custom.fallback_enabled is True
+    assert custom.fallback_enabled is True and custom.hold_windows == 2
 
 
 # =========================================================
@@ -269,6 +276,97 @@ def test_recommendation_does_not_change_between_the_two_bounds(caplog):
     assert len(switches(caplog)) == 2
 
 
+def pairs(m, entity, model_errors, start=0):
+    """Consecutive readings from step `start` on: one pair per given model error, each with naive error 1."""
+    value = 100.0
+
+    for offset, error in enumerate([*model_errors, None]):
+        m.observe(entity, T0 + (start + offset) * HOUR, value, None if error is None else value + 1.0 + error)
+        value += 1.0
+
+
+def test_recommendation_changes_only_after_the_ratio_stayed_beyond_the_bound_for_the_hold(caplog):
+    caplog.set_level(logging.INFO)
+
+    # one entity, window 2, hold 3 windows: six decisions in a row have to agree
+    waiting, switched = monitor(window=2, hold_windows=3), monitor(window=2, hold_windows=3)
+
+    # the first pair gives no ratio yet, so seven pairs are six decisions
+    pairs(waiting, "1", [3.0] * 6)
+    pairs(switched, "1", [3.0] * 7)
+
+    assert waiting.snapshot()["error_ratio"] == 3.0
+    assert waiting.recommended is False
+    assert switched.recommended is True
+    assert len(switches(caplog)) == 1
+
+
+def test_ratio_that_comes_back_inside_the_bounds_starts_the_hold_over():
+    waiting, switched = monitor(window=2, hold_windows=3), monitor(window=2, hold_windows=3)
+
+    # five decisions above the bound, one inside it (1.05), then five and six above again
+    pairs(waiting, "1", [3.0] * 5 + [1.05, 1.05] + [3.0] * 5)
+    pairs(switched, "1", [3.0] * 5 + [1.05, 1.05] + [3.0] * 6)
+
+    assert waiting.snapshot()["error_ratio"] == 3.0
+    assert waiting.recommended is False
+    assert switched.recommended is True
+
+
+def test_hold_is_counted_in_windows_of_every_scored_entity():
+    m = monitor(window=2, hold_windows=3)
+
+    for step in range(7):
+        for entity in ("1", "2"):
+            m.observe(entity, T0 + step * HOUR, 100.0 + step, 100.0 + step + 1.0 + 3.0)
+
+    # two entities: 3 windows * 2 pairs * 2 entities = 12 decisions in a row, not the 6 of one
+    # entity; the first pair of each gave no ratio, so 12 pairs were 10 decisions
+    assert m.pairs_total == 12 and m.snapshot()["entities_scored"] == 2
+    assert m.recommended is False
+
+    m.observe("1", T0 + 7 * HOUR, 107.0, None)
+    assert m.recommended is False
+
+    m.observe("2", T0 + 7 * HOUR, 107.0, None)
+    assert m.recommended is True
+
+
+def test_two_changes_are_never_closer_than_the_hold_however_the_ratio_jumps():
+    m = monitor(window=2, hold_windows=3)
+    changes, recommended = [], False
+
+    # the model is terrible for 8 pairs, perfect for 8, terrible for 3, perfect for 3, ...
+    errors = ([3.0] * 8 + [0.0] * 8) * 3 + ([3.0] * 3 + [0.0] * 3) * 10 + [3.0] * 8
+    value = 100.0
+
+    for index, error in enumerate(errors):
+        m.observe("1", T0 + index * HOUR, value, value + 1.0 + error)
+        value += 1.0
+
+        if m.recommended != recommended:
+            recommended = m.recommended
+            changes.append(index)
+
+    # it follows the slow swings and ignores the fast ones
+    assert len(changes) == 7
+    assert min(later - earlier for earlier, later in zip(changes, changes[1:])) >= 6
+
+
+def test_hold_starts_from_nothing_after_a_change_even_when_the_ratio_jumps_across_both_bounds():
+    # a window of one pair: the ratio is the last pair's and can go from 3 to 0 at once
+    m = monitor(window=1, min_pairs=1, hold_windows=3)
+    states, value = [], 100.0
+
+    for index, error in enumerate([3.0, 3.0, 3.0, 0.0, 0.0, 0.0, 0.0]):
+        m.observe("1", T0 + index * HOUR, value, value + 1.0 + error)
+        value += 1.0
+        states.append(m.recommended)
+
+    # pairs come with readings 1..6: on with the third bad pair, off only with the third good one
+    assert states == [False, False, False, True, True, True, False]
+
+
 def test_fallback_is_active_only_when_it_is_enabled():
     off, on = monitor(), monitor(fallback_enabled=True)
 
@@ -279,6 +377,104 @@ def test_fallback_is_active_only_when_it_is_enabled():
     assert off.fallback_active is False and on.fallback_active is True
     assert off.snapshot()["fallback_recommended"] == 1 and off.snapshot()["fallback_active"] == 0
     assert on.snapshot()["fallback_active"] == 1
+    assert off.fallback_for("1", T0 + 9 * HOUR) is False
+    assert on.fallback_for("1", T0 + 9 * HOUR) is True
+
+
+def test_the_same_reading_again_gets_the_forecaster_it_got_the_first_time():
+    m = monitor(fallback_enabled=True)
+
+    # the reading at hour 4 is forecast by the model, and only then the fallback starts
+    steady(m, "1", model_error=3.0, naive_error=1.0, pairs=4)
+
+    assert m.fallback_active is True
+    assert m.fallback_for("1", T0 + 4 * HOUR) is False
+    assert m.fallback_for("1", T0 + 5 * HOUR) is True
+
+    m.observe("1", T0 + 5 * HOUR, 105.0, 109.0, fallback=True)
+    m.recommended = False
+
+    assert m.fallback_for("1", T0 + 5 * HOUR) is True
+    assert m.fallback_for("1", T0 + 6 * HOUR) is False
+
+
+# =========================================================
+# NAIVE FORECAST
+# =========================================================
+MODEL_RESULT = {
+    "model_type": "xgboost",
+    "model_version": "v1",
+    "target_timestamp": T0 + HOUR,
+    "next_prediction": 40.0,
+    "uncertainty": {"mean": 40.0, "std": 2.0, "lower_95": 36.0, "upper_95": 44.0},
+}
+
+
+def test_naive_forecast_is_the_last_reading_with_an_interval_from_its_own_errors():
+    m = monitor(window=48, min_pairs=24)
+
+    # naive errors 1 .. 20: the 95 % split-conformal quantile of 20 values is the largest
+    value, readings = 0.0, [(0.0, 0.0)]
+    for error in range(1, 21):
+        value += error
+        readings.append((value, value))
+    feed(m, "1", readings)
+
+    forecast = m.naive_forecast("1", 210.0, MODEL_RESULT)
+
+    assert forecast["model_type"] == FALLBACK_MODEL_TYPE == "persistence-fallback"
+    assert forecast["model_version"] == FALLBACK_MODEL_VERSION == "naive"
+    assert forecast["next_prediction"] == 210.0
+    assert forecast["target_timestamp"] == T0 + HOUR
+    assert forecast["uncertainty"]["lower_95"] == 190.0
+    assert forecast["uncertainty"]["upper_95"] == 230.0
+    assert forecast["uncertainty"]["std"] == 2.0
+    assert MODEL_RESULT["model_type"] == "xgboost"
+
+
+def test_quantile_leaves_out_the_rare_largest_errors_of_a_full_window():
+    m = monitor(window=48, min_pairs=24)
+
+    value, readings = 0.0, [(0.0, 0.0)]
+    for error in range(1, 49):
+        value += error
+        readings.append((value, value))
+    feed(m, "1", readings)
+
+    # ceil(0.95 * 49) = 47th smallest of 1 .. 48
+    assert m.naive_forecast("1", 5.0, MODEL_RESULT)["uncertainty"]["upper_95"] == 5.0 + 47.0
+
+
+def test_short_window_uses_the_wider_of_own_largest_error_and_the_model_interval():
+    m = monitor()
+
+    feed(m, "narrow", [(10.0, 10.0), (11.0, 11.0), (12.0, None)])
+    feed(m, "wide", [(10.0, 10.0), (19.0, 19.0), (20.0, None)])
+
+    assert m.naive_forecast("narrow", 12.0, MODEL_RESULT)["uncertainty"]["upper_95"] == 16.0
+    assert m.naive_forecast("wide", 20.0, MODEL_RESULT)["uncertainty"]["upper_95"] == 29.0
+    assert m.naive_forecast("unseen", 7.0, MODEL_RESULT)["uncertainty"]["lower_95"] == 3.0
+
+    # the spread the z-score rule divides by stays the model's, however wide the interval is
+    assert m.naive_forecast("wide", 20.0, MODEL_RESULT)["uncertainty"]["std"] == 2.0
+
+
+@pytest.mark.parametrize("uncertainty", [
+    None,
+    {"mean": 1.0, "std": float("nan"), "lower_95": float("nan"), "upper_95": float("nan")},
+])
+def test_no_naive_forecast_when_no_interval_can_be_given(uncertainty):
+    m = monitor()
+    model_result = {**MODEL_RESULT, "uncertainty": uncertainty}
+
+    assert m.naive_forecast("unseen", 7.0, model_result) is None
+
+    # own errors are enough once there are some
+    feed(m, "1", [(10.0, 10.0), (13.0, None)])
+    forecast = m.naive_forecast("1", 13.0, model_result)
+
+    assert (forecast["uncertainty"]["lower_95"], forecast["uncertainty"]["upper_95"]) == (10.0, 16.0)
+    assert forecast["uncertainty"]["std"] == pytest.approx(3.0 / 1.96)
 
 
 # =========================================================

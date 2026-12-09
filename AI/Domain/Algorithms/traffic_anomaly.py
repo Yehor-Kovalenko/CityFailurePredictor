@@ -187,6 +187,11 @@ class TrafficAnomalyDetector:
 
         state.window.add(assessment.nonconformity)
 
+    def empty_copy(self) -> "TrafficAnomalyDetector":
+        """A detector with the same settings and no calibration scores."""
+
+        return type(self)(**{name: getattr(self, name) for name in DETECTOR_SETTINGS})
+
     def is_warm(self, junction_id) -> bool:
         state = self._junctions.get(str(junction_id))
 

@@ -682,7 +682,24 @@ Settings live in the `monitoring` section of `AI/Domain/Resources/Configs/<elect
 | `min_pairs` | 24 | 12 | pairs a household / junction needs before it has a ratio |
 | `min_entities` | 10 | 2 | households / junctions with a full window that are needed before anything is recommended |
 | `margin` | 0.10 | 0.10 | the fallback is recommended above `1 + margin` and the model again below `1 - margin`; in between nothing changes |
+| `hold_windows` | 7 | 7 | how long the ratio has to stay beyond the bound before the recommendation changes: this many windows of pairs from every scored household / junction (a week) |
 | `fallback_enabled` | false | false | whether a recommendation changes what is published |
+
+The margin alone is not enough: the ratio of a one-day window swings with the week. Replaying January-June 2017 of the traffic data set, the recommendation changed 44 times in 181 days without the hold and not once with it (also with a hold of one window). With the hold two changes are never closer than a week of readings.
+
+### Automatic fallback (built, switched off)
+
+With `"fallback_enabled": true` a recommendation changes what is published: while the fallback is recommended the forecast is the naive one - the predicted value is the last real reading, `modelType` is `persistence-fallback` and `modelVersion` is `naive`. The model keeps being scored in the background, and it is published again once the ratio has stayed below `1 - margin` for the hold. To turn it on, set the flag in the `monitoring` section of the stream's `inference_config.json` and rebuild / restart the AI Service; each stream has its own flag and its own state.
+
+The naive forecast always carries a 95 % interval, because the chart, the Decision Service and the traffic anomaly test read it:
+
+- **electricity** - the reading plus / minus the 95 % quantile of the household's own last 48 naive errors, not below 0. While the household has fewer than 19 pairs it is the wider of its largest error so far and the model's interval. A household with neither keeps the model's forecast: a naive forecast is never published without an interval.
+- **traffic** - the anomaly test is calibrated per forecaster. Scores of the naive forecast never enter the model's calibration window and the other way round; after a switch the forecaster that took over is judged by the cold-start rule (`z_threshold`, with the model's standard deviation) until it has `min_calibration` scores of its own, then by the conformal test again. A reading is always compared with the forecast that was published for it.
+
+**What enabling it means with the weights that are shipped now** (measured by replaying real data through the pipeline):
+
+- *Electricity* (30 households of `datasets/sample/LCL-June2015v2_0.csv`, 3 000 readings each): the model loses to the naive forecast for 27 of the 30 households (MAE 0.201 against 0.107 kWh, median ratio 1.7), so about eight days after ten households have started to report **the published forecast becomes the naive one and stays that way**. Its interval is honest and therefore wide: it covers 95.9 % of the readings and is 0.79 kWh wide on average, where the model's covers 51 % and is 0.27 kWh wide. The Decision Service raises an alert when the upper end of the interval reaches 1.8 kWh, so on the same readings the forecasts at alert level go from 105 to 6 999 (0.06 to 4.1 per household and day). **Do not enable the electricity fallback before that rule is revisited.**
+- *Traffic* (January-June 2017): pooled over all readings the model is a little worse than the naive forecast (MAE 4.07 against 3.74 vehicles), but only because of the busiest junction (ratio 1.41); on the other three it is better (0.81-0.95), the median is 0.90 and the fallback is never recommended. If it were active, the anomaly test would still work, but less well, because a forecast that repeats the last reading is surprised only by the first hour of a jam and reports the end of a jam that lasted as a `DROP`: with injected anomalies (June 2017, 20 seeds, the protocol of `AI/Evaluation/ANOMALY_REPORT.md`) it finds 41 % of the events instead of 53 %, with 0.25 instead of 0.20 false alarms per junction and day, and its interval covers 96 % of the readings. Switching on 1 June, with the cold-start rule for the first 99 hours, gives the same picture (42 %, 0.23, 97 %).
 
 ---
 

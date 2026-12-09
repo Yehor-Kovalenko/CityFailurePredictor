@@ -31,6 +31,7 @@
     "min_pairs": 12,
     "min_entities": 2,
     "margin": 0.10,
+    "hold_windows": 7,
     "fallback_enabled": false
   },
 

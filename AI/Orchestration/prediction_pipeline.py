@@ -71,9 +71,13 @@ class ElectricityPredictionPipeline:
             )
             return
 
+        published = self.monitor.forecast_to_publish(
+            reading.household_id, reading.reading_timestamp, reading.kwh, result,
+        )
+
         prediction_event = PredictionEventMapper.from_energy_result(
             reading=reading,
-            inference_result=result,
+            inference_result=published,
             typical=self.typical.typical(reading.household_id, reading.reading_timestamp + STEP),
         )
 
@@ -92,10 +96,12 @@ class ElectricityPredictionPipeline:
 
         # After the publish, so a reading whose publish is retried is scored
         # once; the monitor ignores a repeated timestamp. The model is scored
-        # with the value it is published with.
+        # with the value it is published with, also while the fallback is
+        # published instead.
         self.monitor.observe(
             reading.household_id,
             reading.reading_timestamp,
             reading.kwh,
             max(0.0, float(result["next_prediction"])),
+            fallback=published is not result,
         )

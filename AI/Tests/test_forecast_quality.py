@@ -13,7 +13,7 @@ from AI.Tests.test_orchestration import request as electricity_request
 from AI.Tests.test_traffic import StubTrafficService, detector
 from AI.Tests.test_traffic import request as traffic_request
 
-MONITORING = {"window": 4, "min_pairs": 2, "min_entities": 1}
+MONITORING = {"window": 4, "min_pairs": 2, "min_entities": 1, "hold_windows": 0}
 
 
 def samples(metrics: ForecastMetrics) -> dict:
@@ -114,6 +114,7 @@ def test_pipeline_without_a_monitoring_section_uses_the_stream_defaults():
     )
     assert (traffic.stream, traffic.window, traffic.min_pairs, traffic.min_entities) == ("traffic", 24, 12, 2)
     assert electricity.fallback_enabled is False and traffic.fallback_enabled is False
+    assert electricity.hold_windows == traffic.hold_windows == 7
 
 
 def test_shipped_configs_keep_the_fallback_disabled():
@@ -126,6 +127,7 @@ def test_shipped_configs_keep_the_fallback_disabled():
 
         assert monitoring["fallback_enabled"] is False
         assert monitoring["margin"] == 0.10
+        assert monitoring["hold_windows"] == 7
 
 
 # =========================================================
