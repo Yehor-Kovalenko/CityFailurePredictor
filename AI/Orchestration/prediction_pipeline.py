@@ -3,6 +3,7 @@ import math
 from datetime import timedelta
 
 from AI.Domain.Algorithms.typical_profile import TypicalProfile
+from AI.Orchestration.forecast_monitor import ForecastMonitor
 from AI.Orchestration.prediction_event_mapper import PredictionEventMapper
 from AI.Orchestration.reading_history import ReadingHistory
 
@@ -14,13 +15,20 @@ STEP = timedelta(minutes=30)
 class ElectricityPredictionPipeline:
     """Turns one electricity reading into one published prediction event."""
 
-    def __init__(self, energy_service, producer, history: ReadingHistory | None = None):
+    def __init__(self, energy_service, producer, history: ReadingHistory | None = None, metrics=None):
         self.energy_service = energy_service
         self.producer = producer
         self.history = history or ReadingHistory(window_size=energy_service.window_size)
 
-        settings = getattr(energy_service, "config", {}).get("raw", {}).get("typical", {})
+        raw_config = getattr(energy_service, "config", {}).get("raw", {})
+        settings = raw_config.get("typical", {})
         self.typical = TypicalProfile(smoothing=settings.get("smoothing", 0.1))
+
+        # one day of half hours per household
+        self.monitor = ForecastMonitor.from_settings(
+            "electricity", STEP, raw_config.get("monitoring"), metrics=metrics,
+            window=48, min_pairs=24, min_entities=10,
+        )
 
     def handle(self, request) -> None:
         reading = request.data
@@ -80,4 +88,14 @@ class ElectricityPredictionPipeline:
             prediction_event["predictions"][0]["predictedKwh"],
             prediction_event["modelType"],
             prediction_event["modelVersion"],
+        )
+
+        # After the publish, so a reading whose publish is retried is scored
+        # once; the monitor ignores a repeated timestamp. The model is scored
+        # with the value it is published with.
+        self.monitor.observe(
+            reading.household_id,
+            reading.reading_timestamp,
+            reading.kwh,
+            max(0.0, float(result["next_prediction"])),
         )

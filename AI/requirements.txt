@@ -2,6 +2,7 @@ confluent-kafka==2.6.0
 fastapi==0.149.0
 starlette>=1.0.1
 uvicorn==0.30.6
+prometheus_client==0.21.0
 python-dotenv==1.0.1
 numpy
 pandas

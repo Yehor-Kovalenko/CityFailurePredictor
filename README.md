@@ -655,6 +655,35 @@ Example use cases:
 
 ---
 
+## Live Forecast Quality
+
+The AI Service scores its own forecasts while it runs (`AI/Orchestration/forecast_monitor.py`, one monitor per stream). The yardstick is the naive forecast "next value = last value": a model that does not beat it adds nothing.
+
+A reading is scored only when it is a true pair: the model forecast made for exactly its timestamp exists **and** the previous real reading of the same household / junction is exactly one step older. Readings after a gap, after an interpolated step or delivered twice are not scored. Each household / junction keeps its last `window` pairs and gets `ratio = sum of model errors / sum of naive errors`; the value of the stream is the **median** of those ratios, so large consumers do not decide it. Below 1 the model beats the naive forecast. Everything is kept in memory and starts over after a restart.
+
+`GET /metrics` of the AI Service (Prometheus job `ai-service`, Grafana dashboard *AI Forecast Quality*) serves, per `stream` (`electricity`, `traffic`):
+
+| Metric | Meaning |
+| --- | --- |
+| `ai_forecast_error_ratio` | median ratio of the households / junctions; `NaN` until one of them has `min_pairs` pairs |
+| `ai_forecast_model_mae`, `ai_forecast_naive_mae` | mean absolute error of both forecasts over all pairs in the windows (pooled, for reference) |
+| `ai_forecast_entities_scored` | households / junctions that have a ratio |
+| `ai_forecast_pairs_total` | readings scored since the start |
+| `ai_forecast_fallback_recommended` | 1 while the ratio says the naive forecast would be the better one to publish |
+| `ai_forecast_fallback_active` | 1 while the naive forecast is published |
+
+Settings live in the `monitoring` section of `AI/Domain/Resources/Configs/<electricity|traffic>/inference_config.json`:
+
+| Setting | Electricity | Traffic | Meaning |
+| --- | --- | --- | --- |
+| `window` | 48 | 24 | pairs kept per household / junction (one day) |
+| `min_pairs` | 24 | 12 | pairs a household / junction needs before it has a ratio |
+| `min_entities` | 10 | 2 | households / junctions with a full window that are needed before anything is recommended |
+| `margin` | 0.10 | 0.10 | the fallback is recommended above `1 + margin` and the model again below `1 - margin`; in between nothing changes |
+| `fallback_enabled` | false | false | whether a recommendation changes what is published |
+
+---
+
 ## AI Service Health Check
 
 ```http

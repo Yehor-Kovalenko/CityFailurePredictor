@@ -4,6 +4,7 @@ import threading
 from datetime import timedelta
 
 from AI.Domain.Algorithms.traffic_anomaly import TrafficAnomalyDetector
+from AI.Orchestration.forecast_monitor import ForecastMonitor
 from AI.Orchestration.prediction_event_mapper import PredictionEventMapper, to_java_instant
 from AI.Orchestration.reading_history import ReadingHistory
 
@@ -28,17 +29,25 @@ class TrafficPredictionPipeline:
             detector: TrafficAnomalyDetector,
             history: ReadingHistory | None = None,
             junction_locations: dict | None = None,
+            metrics=None,
     ):
         self.traffic_service = traffic_service
         self.producer = producer
         self.detector = detector
         self.history = history or ReadingHistory(window_size=traffic_service.window_size, step=HOUR)
 
+        raw_config = getattr(traffic_service, "config", {}).get("raw", {})
+
         if junction_locations is None:
-            raw_config = getattr(traffic_service, "config", {}).get("raw", {})
             junction_locations = raw_config.get("junction_locations", {})
 
         self.junction_locations = {str(junction): location for junction, location in junction_locations.items()}
+
+        # one day of hours per junction
+        self.monitor = ForecastMonitor.from_settings(
+            "traffic", HOUR, raw_config.get("monitoring"), metrics=metrics,
+            window=24, min_pairs=12, min_entities=2,
+        )
 
         # junction id -> forecast made for the next expected reading
         self._forecasts: dict[str, dict] = {}
@@ -134,6 +143,8 @@ class TrafficPredictionPipeline:
             congestion["expected"],
             observation["anomalyType"] if observation else None,
         )
+
+        self.monitor.observe(junction_id, reading.reading_timestamp, reading.vehicles, predicted)
 
     def latest_forecasts(self) -> dict[str, dict]:
         """

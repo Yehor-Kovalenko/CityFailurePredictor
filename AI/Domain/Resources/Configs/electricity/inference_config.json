@@ -10,5 +10,12 @@
   },
   "typical": {
     "smoothing": 0.1
+  },
+  "monitoring": {
+    "window": 48,
+    "min_pairs": 24,
+    "min_entities": 10,
+    "margin": 0.10,
+    "fallback_enabled": false
   }
 }
