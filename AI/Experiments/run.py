@@ -38,6 +38,8 @@ def parse_args(argv=None):
     parser.add_argument("--traffic-csv", help="path to traffic.csv (no default)")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="directory for predictions and tables")
     parser.add_argument("--tag", default="main", help="keeps runs on other data apart, e.g. 'six-files'")
+    parser.add_argument("--selection-tag", default=None,
+                        help="final: reuse the variants chosen under this tag instead of selecting again")
     parser.add_argument("--device", default=None, help="cuda or cpu; default: cuda when available")
     parser.add_argument("--force", action="store_true", help="redo a stored selection / final run")
 
@@ -67,8 +69,8 @@ def pick_device(requested):
     return requested or ("cuda" if torch.cuda.is_available() else "cpu")
 
 
-def run_directory(args) -> Path:
-    path = Path(args.out) / args.tag / args.task / f"h{args.horizon}"
+def run_directory(args, tag=None) -> Path:
+    path = Path(args.out) / (tag or args.tag) / args.task / f"h{args.horizon}"
     path.mkdir(parents=True, exist_ok=True)
 
     return path
@@ -153,7 +155,7 @@ def final(args, context: Context) -> None:
     directory = run_directory(args)
 
     for candidate in chosen_candidates(args):
-        selection_path = directory / f"select_{candidate.name}.json"
+        selection_path = run_directory(args, args.selection_tag) / f"select_{candidate.name}.json"
         meta_path = directory / f"final_{candidate.name}.json"
 
         if meta_path.exists() and not args.force:
@@ -192,6 +194,7 @@ def final(args, context: Context) -> None:
             "label": candidate.label,
             "kind": candidate.kind,
             "variant": selection["chosen"],
+            "selected_under_tag": args.selection_tag or args.tag,
             "config": config,
             "seeds": list(seeds),
             "runs": runs,

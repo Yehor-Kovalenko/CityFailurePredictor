@@ -1,0 +1,9 @@
+# Extra packages for AI/Experiments (offline forecasting experiments, not part of the service image).
+# Install on top of requirements.txt, into a separate virtualenv.
+torch>=2.2
+# Zero-shot Chronos-Bolt / Chronos-2. 2.2.2 is the last release that runs on torch 2.5 and
+# transformers 4.x; with an existing torch install use `pip install --no-deps chronos-forecasting==2.2.2`.
+chronos-forecasting==2.2.2
+transformers>=4.41,<5
+accelerate>=0.34,<2
+einops>=0.7,<1

@@ -88,6 +88,7 @@ def group_summary(y, entity_names, days, finals, group, comparator, digits) -> t
             "dMAE vs persistence [95 %]": "-",
             f"dMAE vs {finals[comparator]['meta']['label']} [95 %]": "-",
             "Entities better than persistence": f"{int((table['mae'] < table['reference_mae']).sum())}/{len(table)}",
+            "Worst entity (skill)": f"{table['skill'].idxmin()} ({table['skill'].min():+.2f})",
         }
 
         if name != REFERENCE:
@@ -112,6 +113,7 @@ def cost_table(finals: dict, digits: int) -> pd.DataFrame:
         latency = [run["latency_ms"] for run in runs if run.get("latency_ms") is not None]
         batch = [run["batch_us_per_prediction"] for run in runs if run.get("batch_us_per_prediction") is not None]
         parameters = runs[0].get("parameters")
+        notes = [run.get("notes") or {} for run in runs]
 
         rows.append({
             "Candidate": meta["label"],
@@ -120,8 +122,9 @@ def cost_table(finals: dict, digits: int) -> pd.DataFrame:
             "Size": runs[0]["size"],
             "Parameters": "-" if parameters is None else f"{parameters:,}",
             "Train s (mean)": f"{np.mean([run['train_seconds'] for run in runs]):.1f}",
-            "ms per single prediction": f"{np.mean(latency):.2f}" if latency else "-",
+            "ms per single prediction (1 CPU thread)": f"{np.mean(latency):.2f}" if latency else "-",
             "us per prediction, batched": f"{np.mean(batch):.1f}" if batch else "-",
+            "Training stopped by": ", ".join(sorted({note["stopped_by"] for note in notes if "stopped_by" in note})) or "-",
         })
 
     return pd.DataFrame(rows)
@@ -197,7 +200,7 @@ def build_report(context, directory: Path) -> str:
         per_entity_frames.append(per_entity)
         parts += [f"#### {title} ({int(group.sum()):,} test rows)", "", to_markdown(overall), ""]
 
-    per_entity = pd.concat(per_entity_frames).round(digits)
+    per_entity = pd.concat(per_entity_frames).map(lambda value: "-" if pd.isna(value) else f"{value:.{digits}f}")
     per_entity.index.name = "Entity"
     parts += ["#### Test MAE per entity (mean over seeds)", "", to_markdown(per_entity, index=True), ""]
     parts += ["#### Size, training time and inference time", "", to_markdown(cost_table(finals, digits)), ""]

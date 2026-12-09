@@ -28,7 +28,7 @@ LOOKBACKS = {
 }
 
 # Wall-clock cap of one training run; early stopping usually ends it sooner.
-TIME_BUDGET_S = {"electricity": 150.0, "traffic": 90.0}
+TIME_BUDGET_S = {"electricity": 120.0, "traffic": 90.0}
 
 
 def seed_everything(seed: int) -> None:
@@ -155,8 +155,11 @@ class SingleSeriesProblem:
         return self.batch(self.train_rows[sample])
 
     @torch.no_grad()
-    def predict(self, model, split: str, batch_size: int = 8192) -> np.ndarray:
+    def predict(self, model, split: str, batch_size=None) -> np.ndarray:
         """Predictions in original units, aligned with rows.of(split)."""
+
+        # About 350k window steps per batch keep the recurrent model inside a 6 GB card.
+        batch_size = batch_size or max(256, 350_000 // self.lookback)
 
         model.eval()
         source, p_all, out = self.source, self.split_rows[split], []

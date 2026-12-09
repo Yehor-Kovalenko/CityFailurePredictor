@@ -154,3 +154,16 @@ def test_traffic_needs_an_explicit_csv_path():
 def test_unknown_candidates_are_rejected(traffic_csv, tmp_path):
     with pytest.raises(SystemExit):
         run_stage("select", traffic_csv, tmp_path, "no_such_model")
+
+
+def test_final_can_reuse_the_selection_of_another_tag(traffic_csv, tmp_path):
+    run_stage("select", traffic_csv, tmp_path, "persistence")
+
+    with pytest.raises(SystemExit):
+        run_stage("final", traffic_csv, tmp_path, "persistence", "--tag", "more-data")
+
+    run_stage("final", traffic_csv, tmp_path, "persistence", "--tag", "more-data", "--selection-tag", "main")
+    meta = json.loads((tmp_path / "more-data" / "traffic" / "h1" / "final_persistence.json").read_text())
+
+    assert meta["selected_under_tag"] == "main"
+    assert not (tmp_path / "main" / "traffic" / "h1" / "final_persistence.json").exists()
