@@ -40,6 +40,8 @@ def parse_args(argv=None):
     parser.add_argument("--tag", default="main", help="keeps runs on other data apart, e.g. 'six-files'")
     parser.add_argument("--selection-tag", default=None,
                         help="final: reuse the variants chosen under this tag instead of selecting again")
+    parser.add_argument("--seeds", default=None,
+                        help="final: comma-separated seeds for trained candidates, e.g. '0' when three do not fit")
     parser.add_argument("--device", default=None, help="cuda or cpu; default: cuda when available")
     parser.add_argument("--force", action="store_true", help="redo a stored selection / final run")
 
@@ -84,6 +86,24 @@ def chosen_candidates(args):
         sys.exit(f"Unknown candidates {unknown}; known: {sorted(CANDIDATES)}")
 
     return [CANDIDATES[name] for name in names if args.horizon == 1 or not CANDIDATES[name].one_step_only]
+
+
+def chosen_seeds(requested, seeded: bool) -> tuple:
+    """Seeds of the final runs: the three protocol seeds unless fewer were asked for; one if unseeded."""
+
+    if not seeded:
+        return SEEDS[:1]
+
+    if not requested:
+        return SEEDS
+
+    seeds = tuple(dict.fromkeys(int(seed) for seed in requested.split(",")))
+    unknown = [seed for seed in seeds if seed not in SEEDS]
+
+    if unknown:
+        sys.exit(f"Unknown seeds {unknown}; the protocol seeds are {list(SEEDS)}")
+
+    return seeds
 
 
 def data_description(args, context: Context) -> dict:
@@ -138,6 +158,9 @@ def select(args, context: Context) -> None:
                 "val_mae": selection_mae(context, out["predictions"]["val"], candidate.samples_validation),
                 "train_seconds": out["seconds"],
                 "size": out["size"],
+                "latency_ms": out.get("latency_ms"),
+                "batch_us_per_prediction": out.get("batch_us_per_prediction"),
+                "notes": out.get("notes"),
             }
             print(f"[select] {candidate.name} {name}: val MAE {results[name]['val_mae']:.4f} "
                   f"({time.perf_counter() - started:.0f} s, {out['size']})", flush=True)
@@ -174,7 +197,7 @@ def final(args, context: Context) -> None:
 
         selection = json.loads(selection_path.read_text())
         config = selection["chosen_config"]
-        seeds = SEEDS if candidate.seeded else SEEDS[:1]
+        seeds = chosen_seeds(args.seeds, candidate.seeded)
 
         runs, arrays = [], {}
 

@@ -187,3 +187,35 @@ def test_final_can_reuse_the_selection_of_another_tag(traffic_csv, tmp_path):
 
     assert meta["selected_under_tag"] == "main"
     assert not (tmp_path / "main" / "traffic" / "h1" / "final_persistence.json").exists()
+
+def test_final_seeds_default_to_the_protocol_and_can_be_cut_down():
+    assert run.chosen_seeds(None, seeded=True) == (0, 1, 2)
+    assert run.chosen_seeds("0", seeded=True) == (0,)
+    assert run.chosen_seeds("2,0,2", seeded=True) == (2, 0)
+    assert run.chosen_seeds("1,2", seeded=False) == (0,)
+    assert run.parse_args(["final", "--task", "electricity", "--seeds", "0"]).seeds == "0"
+
+    with pytest.raises(SystemExit):
+        run.chosen_seeds("0,7", seeded=True)
+
+
+def test_final_scores_only_the_requested_seeds(traffic_csv, tmp_path):
+    run_stage("select", traffic_csv, tmp_path, "persistence,shipped_retrained")
+    run_stage("final", traffic_csv, tmp_path, "persistence,shipped_retrained", "--seeds", "1")
+    directory = tmp_path / "main" / "traffic" / "h1"
+
+    assert json.loads((directory / "final_shipped_retrained.json").read_text())["seeds"] == [1]
+    assert json.loads((directory / "final_persistence.json").read_text())["seeds"] == [0]
+    assert set(np.load(directory / "final_shipped_retrained.npz").files) == {"val_1", "test_1"}
+
+
+def test_select_keeps_the_inference_cost_of_every_variant(traffic_csv, tmp_path, monkeypatch):
+    monkeypatch.setattr(boosted, "variants", lambda task_name, horizon=1: {
+        "absolute/squared": {"target": "absolute", "objective": "squared"},
+        "change/squared": {"target": "change", "objective": "squared"},
+    })
+
+    run_stage("select", traffic_csv, tmp_path, "xgb")
+    variants = json.loads((tmp_path / "main" / "traffic" / "h1" / "select_xgb.json").read_text())["variants"]
+
+    assert all(variant["latency_ms"] > 0 and "notes" in variant for variant in variants.values())
