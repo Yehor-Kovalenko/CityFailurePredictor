@@ -375,10 +375,12 @@ Alerts per day: absolute rule, added by the relative rule, both; first with the 
     return model_rates, persistence_rates
 
 
+REPORT_PATH = Path(__file__).with_name("ELECTRICITY_ALERT_REPORT.md")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-path", required=True, help="CSV with LCLid, DateTime and the half-hourly kWh")
-    parser.add_argument("--output", default=str(Path(__file__).with_name("ELECTRICITY_ALERT_REPORT.md")))
     args = parser.parse_args(argv)
 
     logging.disable(logging.INFO)
@@ -387,13 +389,13 @@ def main(argv=None):
 
     readings = load_readings(args.data_path)
     forecasts = {"persistence": persistence_forecast(readings), "model": model_forecast(readings, energy_service)}
-    rates = write_report(args.output, Path(args.data_path).name, readings, forecasts, smoothing)
+    rates = write_report(REPORT_PATH, Path(args.data_path).name, readings, forecasts, smoothing)
 
     for name, by_rule in zip(("model", "persistence"), rates):
         for rule, values in by_rule.items():
             print(f"{name} {rule}: {summary(values)}")
 
-    print(f"Report written to {args.output}")
+    print(f"Report written to {REPORT_PATH}")
 
 
 if __name__ == "__main__":

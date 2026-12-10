@@ -374,10 +374,12 @@ def run(data_path, output, seeds, tuning_seeds, share, workers):
     return chosen
 
 
+REPORT_PATH = Path(__file__).with_name("ANOMALY_REPORT.md")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-path", default=os.environ.get("CFP_TRAFFIC_CSV"), help="traffic.csv (env: CFP_TRAFFIC_CSV)")
-    parser.add_argument("--output", default=str(Path(__file__).with_name("ANOMALY_REPORT.md")))
     parser.add_argument("--seeds", type=int, default=20, help="number of injection seeds (0 .. n-1)")
     parser.add_argument("--tuning-seeds", type=int, default=10, help="how many of them the settings are chosen on")
     parser.add_argument("--share", type=float, default=0.02, help="share of hours with an injected anomaly")
@@ -388,10 +390,10 @@ def main(argv=None):
         parser.error("--data-path or CFP_TRAFFIC_CSV is required")
 
     seeds = list(range(args.seeds))
-    chosen = run(args.data_path, args.output, seeds, seeds[:args.tuning_seeds], args.share, args.workers)
+    chosen = run(args.data_path, REPORT_PATH, seeds, seeds[:args.tuning_seeds], args.share, args.workers)
 
     print(f"Chosen settings: {chosen}")
-    print(f"Report written to {args.output}")
+    print(f"Report written to {REPORT_PATH}")
 
 
 if __name__ == "__main__":
