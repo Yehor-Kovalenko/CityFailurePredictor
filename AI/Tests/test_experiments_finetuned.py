@@ -146,6 +146,18 @@ def test_a_missing_apex_package_is_left_alone(monkeypatch, apex_restored):
     assert "apex" not in sys.modules
 
 
+def test_lora_is_refused_without_peft_instead_of_silently_training_all_weights(monkeypatch):
+    monkeypatch.setattr(finetuned.importlib.util, "find_spec", lambda name: None)
+
+    finetuned.require_peft_for_lora("full")
+
+    with pytest.raises(RuntimeError, match="peft"):
+        finetuned.require_peft_for_lora("lora")
+
+    with pytest.raises(RuntimeError, match="peft"):
+        finetuned.fine_tune(tiny_context(), {"mode": "lora"}, 0, [], None)
+
+
 class FakeForecaster:
     """Stands in for the fine-tuned pipeline: forecasts the last value of every window."""
 

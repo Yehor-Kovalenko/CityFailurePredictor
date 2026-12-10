@@ -13,6 +13,7 @@ is the one scored on the test split, without training it a second time.
 import gc
 import hashlib
 import importlib.machinery
+import importlib.util
 import json
 import sys
 import time
@@ -116,8 +117,17 @@ def hide_foreign_apex() -> None:
         sys.modules["apex"] = stand_in
 
 
+def require_peft_for_lora(mode: str) -> None:
+    """Without peft the library only warns and trains all weights, under the name of a LoRA variant."""
+
+    if mode == "lora" and importlib.util.find_spec("peft") is None:
+        raise RuntimeError("LoRA fine-tuning needs the peft package (see AI/requirements-experiments.txt)")
+
+
 def fine_tune(context, config: dict, seed: int, series: list, directory: Path) -> dict:
     """Runs `Chronos2Pipeline.fit` and leaves the checkpoint in `directory`; returns the cost."""
+
+    require_peft_for_lora(config["mode"])
 
     import torch
     import transformers
