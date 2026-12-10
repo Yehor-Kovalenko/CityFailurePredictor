@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from AI.Domain.Algorithms.VRPTW import (
     Customer,
@@ -22,12 +22,22 @@ DISTANCES = {
 }
 
 
-class Location(BaseModel):
+MAX_VEHICLES = 500
+MAX_STOPS = 1000
+
+
+class RequestModel(BaseModel):
+    """Infinite and NaN numbers would turn into plans that cannot be compared or serialised."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+
+class Location(RequestModel):
     x: float
     y: float
 
 
-class RouteCustomer(BaseModel):
+class RouteCustomer(RequestModel):
     id: str = Field(min_length=1)
     x: float
     y: float
@@ -38,7 +48,7 @@ class RouteCustomer(BaseModel):
     priority: int = Field(default=1, ge=1, le=5)
 
 
-class RoutePlanningRequest(BaseModel):
+class RoutePlanningRequest(RequestModel):
     """
     Without traffic the travel time between two points equals their distance,
     so time windows and service times use the unit of the chosen metric: the
@@ -64,17 +74,17 @@ class RoutePlanningRequest(BaseModel):
 
 
 class RouteOptimizationRequest(RoutePlanningRequest):
-    customers: list[RouteCustomer] = Field(min_length=1)
+    customers: list[RouteCustomer] = Field(min_length=1, max_length=MAX_STOPS)
     maxVehicles: int | None = Field(default=None, ge=1)
     seed: int | None = None
 
 
-class VehicleState(BaseModel):
+class VehicleState(RequestModel):
     vehicleId: str = Field(min_length=1)
     position: Location
     availableAt: float = Field(ge=0)
     load: float = Field(default=0, ge=0)
-    remainingStops: list[RouteCustomer] = []
+    remainingStops: list[RouteCustomer] = Field(default=[], max_length=MAX_STOPS)
 
 
 class RouteReplanRequest(RoutePlanningRequest):
@@ -86,8 +96,8 @@ class RouteReplanRequest(RoutePlanningRequest):
 
     now: float = Field(ge=0)
     allowNewVehicles: bool = True
-    vehicles: list[VehicleState] = []
-    newCustomers: list[RouteCustomer] = []
+    vehicles: list[VehicleState] = Field(default=[], max_length=MAX_VEHICLES)
+    newCustomers: list[RouteCustomer] = Field(default=[], max_length=MAX_STOPS)
 
     @model_validator(mode="after")
     def vehicles_are_distinct_and_not_free_before_now(self):

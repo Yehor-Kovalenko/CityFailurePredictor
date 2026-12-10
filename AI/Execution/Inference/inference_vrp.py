@@ -108,7 +108,8 @@ class InferenceRoutesService:
         new_customers = data["new_customers"]
         stops = [stop for route in vehicle_routes for stop in route[1:-1]] + new_customers
 
-        self._check_size(len(stops))
+        # Vehicles are nodes of the problem too: every one adds a row to the distance table.
+        self._check_size(len(stops) + len(vehicle_routes))
 
         logger.info(
             "Re-planning | vehicles=%s remaining=%s new=%s",

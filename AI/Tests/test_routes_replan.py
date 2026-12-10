@@ -442,3 +442,33 @@ def test_replan_endpoint_answers_422_for_a_request_that_cannot_be_planned(app): 
 
     status, _ = post(app, "/routes/replan", {**overloaded, "useTraffic": True})
     assert status == 422
+
+
+def test_vehicles_count_towards_the_size_limit(manager):
+    idle = [vehicle(f"v{i}", i, 0) for i in range(151)]
+
+    started = time.perf_counter()
+    with pytest.raises(InfeasibleInstanceError, match="Too many"):
+        replan(manager, vehicles=idle)
+
+    assert time.perf_counter() - started < 2
+
+
+def test_absurd_number_of_vehicles_is_rejected_by_validation():
+    idle = [vehicle(f"v{i}", 0, 0) for i in range(501)]
+
+    with pytest.raises(ValidationError):
+        request(vehicles=idle)
+
+
+@pytest.mark.parametrize("field, value", [
+    ("x", float("inf")), ("y", float("nan")), ("serviceTime", float("inf")), ("readyTime", float("inf")),
+])
+def test_infinite_and_nan_numbers_are_rejected(field, value):
+    with pytest.raises(ValidationError):
+        request(new=[{**stop("n1", 1, 1), field: value}])
+
+
+def test_infinite_vehicle_time_is_rejected():
+    with pytest.raises(ValidationError):
+        request(vehicles=[vehicle("v1", 0, 0, at=float("inf"))])
