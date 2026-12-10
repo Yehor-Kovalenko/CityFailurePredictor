@@ -14,7 +14,7 @@ import {useSyncStatus} from "./hooks/useSyncStatus";
 import {OfflineBanner} from "./components/OfflineBanner";
 import { useAuth } from "./auth/AuthContext";
 import {IncidentDashboard} from "./components/IncidentDashboard.tsx";
-import {ForecastPanel} from "./components/ForecastPanel";
+import { AnalyticsView } from "./components/AnalyticsView";
 import NotificationDropdown from "@/components/NotificationDropdown.tsx";
 import {publish} from "@/utils/eventBroker.ts";
 import {useHideSplash} from "./hooks/useHideSplash";
@@ -318,7 +318,7 @@ function App() {
                 <IncidentDashboard />
             )}
 
-            {activeTab === "analytics" && <ForecastPanel />}
+            {activeTab === "analytics" && <AnalyticsView canViewForecasts={canAccessSettings} />}
 
             {activeTab === "settings" && (
               <div className="bg-gradient-to-br from-dark-700 to-dark-800 border border-dark-600 rounded-xl p-4 sm:p-6">

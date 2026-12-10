@@ -123,13 +123,6 @@ public class RouteAuthorizationService {
             return method == HttpMethod.POST;
         }
 
-        /*
-         * Decision Service: forecasts of a household, read-only
-         */
-        if (path.equals("/decision/households") || path.startsWith("/decision/households/")) {
-            return method == HttpMethod.GET;
-        }
-
         return false;
     }
 

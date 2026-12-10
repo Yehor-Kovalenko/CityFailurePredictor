@@ -28,12 +28,11 @@ class RouteAuthorizationServiceTest {
     }
 
     @Test
-    void userCanOnlyReadHouseholdForecasts() {
-        assertThat(service.hasAccess("/decision/households/MAC000002/forecast", HttpMethod.GET, "ROLE_USER")).isTrue();
-        assertThat(service.hasAccess("/decision/households", HttpMethod.GET, "ROLE_USER")).isTrue();
-        assertThat(service.hasAccess("/decision/households/", HttpMethod.GET, "ROLE_USER")).isTrue();
-        assertThat(service.hasAccess("/decision/householdsX", HttpMethod.GET, "ROLE_USER")).isFalse();
-        assertThat(service.hasAccess("/decision/households/MAC000002/forecast", HttpMethod.POST, "ROLE_USER")).isFalse();
+    void householdForecastsAreForAdminsOnly() {
+        assertThat(service.hasAccess("/decision/households", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/decision/households/", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/decision/households/MAC000002/forecast", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/decision/households/MAC000002/forecast", HttpMethod.GET, "ROLE_ADMIN")).isTrue();
         assertThat(service.hasAccess("/decision/decisions", HttpMethod.GET, "ROLE_USER")).isFalse();
         assertThat(service.hasAccess("/decision/test-prediction", HttpMethod.POST, "ROLE_USER")).isFalse();
     }
@@ -44,7 +43,8 @@ class RouteAuthorizationServiceTest {
         assertThat(service.hasAccess("/decision/households/%2e%2e/decisions", HttpMethod.GET, "ROLE_USER")).isFalse();
         assertThat(service.hasAccess("/decision/households/%2E%2E/decisions", HttpMethod.GET, "ROLE_USER")).isFalse();
         assertThat(service.hasAccess("/incidents//../decision/decisions", HttpMethod.GET, "ROLE_USER")).isFalse();
-        assertThat(service.hasAccess("/decision/households/MAC000002/forecast", HttpMethod.GET, "ROLE_USER")).isTrue();
+        assertThat(service.hasAccess("/incidents/../decision/decisions", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/incidents/all", HttpMethod.GET, "ROLE_USER")).isTrue();
     }
 
     @Test

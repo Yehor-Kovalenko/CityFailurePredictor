@@ -119,7 +119,7 @@ Server side (`services/incident-service`): the optional `photo` field of `POST /
 
 ## Consumption forecast
 
-The Analytics tab shows the predicted electricity consumption of a household (`ForecastPanel`).
+For administrators, the Analytics tab shows the predicted electricity consumption of a household (`ForecastPanel`).
 
 - **Picking a household.** The list comes from `GET /decision/households/`; the filter field sends the typed prefix as `q` (case-insensitive, 300 ms debounce), so it also finds households beyond the 200 the server lists at once.
 - **Chart.** `ForecastChart` draws the last 96 values (two days of half-hours) as inline SVG without a chart library: the prediction as a line, the model's interval as a band (left out where the model gives no bounds), a kWh axis starting at zero and a time axis. Every value has a marker whose colour and shape show the risk level the decision service assigned (circle low, diamond medium, triangle high, square critical). The geometry lives in pure functions (`src/utils/forecastChart.ts`); the chart is drawn at the measured width of its container, so labels keep their size from 320 px up.
@@ -129,7 +129,7 @@ The Analytics tab shows the predicted electricity consumption of a household (`F
 
 Server side (`services/decision-service`, `HouseholdForecastRESTController`): `GET /decision/households/?q=` returns the sorted ids of households that have decisions (at most 200), and `GET /decision/households/{householdId}/forecast?limit=96` returns the decisions with the latest target timestamps, oldest first (`limit` is clamped to 1-500, an unknown household gives an empty list). Both queries are limited and ordered by the database. Known limit: the household list is a `SELECT DISTINCT` with a case-insensitive prefix, which PostgreSQL answers by scanning `decisions`, and there is no index on `(household_id, target_timestamp)` yet; fine for the demo data, to be indexed before the table grows large.
 
-Demo simplification: the household ids are the anonymised ids of a public dataset, so the gateway lets every signed-in user read every household's forecast. With real customer data the endpoints would have to be restricted to the households a user is allowed to see.
+Access: household forecasts are operator data. The gateway serves `/decision/households/**` to `ROLE_ADMIN` only, and the Analytics tab shows the panel to administrators; a regular user sees a note instead. Showing a resident their own household would need a user-to-household link, which the system does not have yet.
 
 `e2e/responsive.spec.ts` opens the chart with mocked data at every viewport and checks that it stays inside the content area and that the keyboard readout works.
 
