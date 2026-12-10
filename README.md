@@ -546,9 +546,76 @@ POST /ai/routes/optimize   (gateway)   →   POST /routes/optimize   (AI Service
 }
 ```
 
-The response lists one route per vehicle with the arrival and departure time at every stop, plus the total distance. Travel time equals distance, so time windows use the unit of the metric: the coordinate unit for `euclidean`, kilometres for `haversine` (`x` = longitude, `y` = latitude). `vehicleCapacity`, `metric`, `seed` and the customer fields other than `id`, `x`, `y` are optional. A request that cannot be solved (a demand above the capacity, an unreachable time window, more than `max_customers` customers) is answered with `422` and the reason.
+The response lists one route per vehicle (`vehicle` 1, 2, ... and `vehicleId` `vehicle-1`, ...) with the arrival and departure time and the priority of every stop, plus `totalDistance`, `totalTravelTime` (driving only, the way back to the depot included, without waiting and service), `objective`, `trafficApplied` and `vehiclesUsed`. Without traffic the travel time equals the distance, so time windows use the unit of the metric: the coordinate unit for `euclidean`, kilometres for `haversine` (`x` = longitude, `y` = latitude). `vehicleCapacity`, `metric`, `seed`, `maxVehicles`, `useTraffic` and the customer fields other than `id`, `x`, `y` are optional. A request that cannot be solved (a demand above the capacity, a time window that a direct trip from the depot misses, more than `max_customers` customers, no plan within `maxVehicles`) is answered with `422` and the reason.
 
 The implementation uses Ant Colony Optimization with 2-opt and Tabu Search to calculate optimized routes and transportation costs.
+
+### Priorities and the objective
+
+A customer may carry `priority` 1..5 (default 1, 5 = most urgent). Every comparison of two plans uses one objective:
+
+```text
+objective = Σ distance + priority_weight · Σ (priority − 1) · arrival + vehicle_cost · vehicles sent out
+```
+
+* While every priority is 1, the objective is the distance alone and plans are the same as before priorities existed.
+* As soon as one stop is urgent, the last two terms count. Every vehicle starts at the same time, so the priority term alone would send out a vehicle per urgent stop; `vehicle_cost` prices that. It is `vehicle_cost_round_trips` times the average depot–stop round trip of the request, so it means the same in kilometres and in any coordinate unit. With the default of 4 a stop of priority 5 gets a vehicle of its own only when that brings it forward by more than two average round trips.
+* `maxVehicles` caps the number of routes; when the solver finds no plan within it the answer is `422`.
+* `totalDistance` is always the sum of the route distances, whatever the objective.
+
+### Travel times from the traffic forecast
+
+`"useTraffic": true` (only with `"metric": "haversine"`, otherwise `422`) makes edges near congested junctions slower:
+
+```text
+travel time = distance · (1 + k · congestion)
+congestion  = largest clamp(congestion_ratio − ratio_free, 0, c_max) over the junctions within radius_km of the edge
+```
+
+`congestion_ratio` is the forecast of a junction divided by its congestion threshold; junction coordinates come from `junction_locations` in the traffic config. Time windows, arrival times and `totalTravelTime` use the travel time, distances stay distances. The forecasts are read once at the start of a request. Their timestamps come from replayed historical data, so they are not compared with the clock: the latest forecast of each junction is used as it is. `trafficApplied` is true when at least one junction with a forecast lay within `radius_km` of an edge between two points of the request (also when that junction is flowing freely), and false when there was nothing to apply, e.g. before the first forecast. A customer still has to be reachable in time on a direct trip from the depot. Traffic decides which plans keep their time windows and, through the arrival times, how urgent stops are ordered; without time windows and priorities plans are still compared by distance, and when no edge is slowed down the plan is the one without traffic.
+
+### Re-planning
+
+```text
+POST /ai/routes/replan   (gateway)   →   POST /routes/replan   (AI Service)
+```
+
+```json
+{
+  "depot": {"x": 0, "y": 0},
+  "metric": "euclidean",
+  "now": 120.0,
+  "vehicleCapacity": 20,
+  "useTraffic": false,
+  "allowNewVehicles": true,
+  "vehicles": [
+    {"vehicleId": "crew-1", "position": {"x": 10, "y": 0}, "availableAt": 125.0, "load": 12,
+     "remainingStops": [{"id": "inc-2", "x": 20, "y": 0, "demand": 5}]}
+  ],
+  "newCustomers": [{"id": "inc-9", "x": 15, "y": 0, "demand": 3, "priority": 4}]
+}
+```
+
+* Stops that were served are not sent. A vehicle goes on from `position` at `availableAt` (not before `now`) with `load` of its capacity already used; a new vehicle leaves the depot at `now`. Every route ends at the depot.
+* New customers are inserted one at a time, always the customer and the place that raise the objective least: into the rest of a route or, with `allowNewVehicles`, into a new vehicle (`new-1`, ...). By distance alone a detour of a vehicle on the road never costs more than a trip from the depot, so a new vehicle is used when no vehicle on the road can take the stop, or when an urgent stop is worth the vehicle cost. Then 2-opt and relocation go over the stops that are not served yet; a remaining stop changes its place or its vehicle only when that lowers the objective and stays feasible. Vehicles on the road are not charged the vehicle cost.
+* A new customer that fits nowhere is returned in `unassigned` with a `reason`: `no_vehicle` (no vehicle in the request and no new one allowed), `capacity` (no vehicle that was tried has room, a new one included when allowed) or `time_window` (a vehicle has room, but no place meets the time windows).
+* A remaining stop that the given order already reaches too late is reported with `"late": true`. It stays where it is, with every stop before it on that route; new stops are planned behind it.
+* The response has the shape of `/routes/optimize` plus `unassigned`. Vehicles keep their `vehicleId`; one without stops is returned with an empty `stops` list. `totalDistance` counts what is still to be driven from `position`, the way back to the depot included.
+* Re-planning uses no random numbers: the same request gives the same plan. `422`: remaining stops that exceed the capacity of their vehicle, repeated ids, too many stops.
+
+### Settings
+
+Optional sections of `AI/Domain/Resources/Configs/vrp/inference_config.json`:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `objective.priority_weight` | 0.5 | distance units that one time unit of waiting at a stop of priority 2 is worth |
+| `objective.vehicle_cost_round_trips` | 4.0 | cost of sending out a vehicle, in average depot–stop round trips |
+| `traffic.k` | 1.0 | slowdown per unit of congestion |
+| `traffic.ratio_free` | 0.5 | congestion ratio up to which traffic flows freely |
+| `traffic.c_max` | 1.5 | cap of the congestion of a junction |
+| `traffic.radius_km` | 0.5 | how near a junction has to be to an edge to slow it down |
+| `local_search.neighbours` | 10 | nearest neighbours a move is tried with when priorities or traffic are on |
 
 Example use cases:
 

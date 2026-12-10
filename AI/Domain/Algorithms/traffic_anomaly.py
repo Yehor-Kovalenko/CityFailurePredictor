@@ -56,3 +56,15 @@ class TrafficAnomalyDetector:
         threshold = self.congestion_threshold(junction_id)
 
         return threshold is not None and predicted_vehicles >= threshold
+
+
+def build_traffic_detector(anomaly_config: dict | None) -> TrafficAnomalyDetector:
+    """Builds the detector from the "anomaly" section of the traffic inference config."""
+
+    anomaly_config = anomaly_config or {}
+
+    return TrafficAnomalyDetector(
+        z_threshold=anomaly_config.get("z_threshold", 3.0),
+        min_relative_deviation=anomaly_config.get("min_relative_deviation", 0.5),
+        congestion_thresholds=anomaly_config.get("congestion_thresholds"),
+    )

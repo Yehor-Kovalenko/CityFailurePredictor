@@ -101,6 +101,9 @@ class ConfigManager:
         else:
             raise ValueError(f"Unknown task: {task}")
 
+        # Sections that are not interpreted here stay reachable for the component that owns them.
+        config["raw"] = raw
+
         logger.info(
             "Config loaded task=%s keys=%s",
             task,
