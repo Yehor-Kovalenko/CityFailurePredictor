@@ -43,7 +43,7 @@ RICH_FEATURES = {
 OBJECTIVES = {"squared": "reg:squarederror", "absolute": "reg:absoluteerror"}
 
 # Wall-clock cap of one fit; early stopping on the validation split usually ends it sooner.
-TIME_BUDGET_S = 300.0
+TIME_BUDGET_S = 240.0
 
 
 class TimeBudget(TrainingCallback):
