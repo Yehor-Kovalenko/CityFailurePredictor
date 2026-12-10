@@ -10,6 +10,7 @@ from AI.Experiments import finetuned
 from AI.Experiments.candidates import CANDIDATES, Context
 from AI.Experiments.data import build_panel, evaluation_rows
 from AI.Experiments.protocol import ELECTRICITY, TRAFFIC, Task
+from AI.Experiments.report import build_report, refinement_table
 
 TINY = Task(
     name="tiny",
@@ -247,3 +248,65 @@ def test_a_checkpoint_is_loaded_through_the_chronos2_loader(monkeypatch, tmp_pat
 
     assert loaded == [("chronos-2 loader", str(tmp_path), {"device_map": "cpu"}),
                       ("base loader", "amazon/chronos-2", {"device_map": "cpu"})]
+
+
+def stored_final(directory, name, kind, label, predictions, val_mae=1.0, notes=None):
+    np.savez_compressed(directory / f"final_{name}.npz", val_0=np.zeros(1), test_0=predictions)
+    (directory / f"final_{name}.json").write_text(json.dumps({
+        "candidate": name, "label": label, "kind": kind, "variant": "default", "seeds": [0],
+        "runs": [{"seed": 0, "val_mae": val_mae, "train_seconds": 2.0, "size": "-", "parameters": None,
+                  "latency_ms": 3.0, "batch_us_per_prediction": None, "notes": notes}],
+    }))
+
+
+def test_report_compares_the_fine_tuned_model_with_zero_shot_per_entity(tmp_path):
+    context = tiny_context()
+    panel, rows = context.panel, context.rows
+    truth = panel.observed[rows.test]
+    names = panel.entity_names(rows.test)
+    worse_on_b = np.where(names == "b", 3.0, 0.5)
+
+    stored_final(tmp_path, "persistence", "baseline", "Persistence (last value)", truth + 4.0, val_mae=4.0)
+    stored_final(tmp_path, "xgb", "boosted", "XGBoost, global, rich features", truth + 2.0)
+    stored_final(tmp_path, "chronos2", "pretrained", "Chronos-2 (zero-shot)", truth + 1.0,
+                 notes={"latency_ms_on_device": 20.0, "device": "cpu"})
+    stored_final(tmp_path, "chronos2_finetuned", "pretrained", "Chronos-2 (fine-tuned)", truth + worse_on_b,
+                 notes={"latency_ms_on_device": 21.0, "device": "cuda", "peak_gpu_mib": 2158.9})
+
+    text = build_report(context, tmp_path)
+    section = text.split("#### Chronos-2 (fine-tuned) against Chronos-2 (zero-shot), per entity")[1].split("####")[0]
+    lines = {line.split("|")[1].strip(): [cell.strip() for cell in line.split("|")[2:-1]]
+             for line in section.strip().splitlines()[2:]}
+
+    assert list(lines) == ["all with training rows", "all unseen", "a", "b", "late"]
+    assert lines["a"][1:] == ["0.500", "1.000", "-0.500 [-0.500, -0.500]", "2.000", "-1.500 [-1.500, -1.500]"]
+    assert lines["b"][1:] == ["3.000", "1.000", "+2.000 [+2.000, +2.000]", "2.000", "+1.000 [+1.000, +1.000]"]
+    assert lines["late"][1:3] == ["0.500", "1.000"] and lines["all unseen"] == lines["late"]
+    assert lines["all with training rows"][1] == "1.750"
+    assert int(lines["a"][0]) + int(lines["b"][0]) == int(lines["all with training rows"][0])
+
+    cost = text.split("#### Size, training time and inference time")[1]
+    fine_tuned_row = next(line for line in cost.splitlines() if line.startswith("| Chronos-2 (fine-tuned)"))
+    zero_shot_row = next(line for line in cost.splitlines() if line.startswith("| Chronos-2 (zero-shot)"))
+    assert "| 2159 | 3.00 | 21.00 |" in fine_tuned_row
+    # A latency measured on the CPU is not reported as a GPU latency.
+    assert "| - | 3.00 | - |" in zero_shot_row
+    assert "Peak GPU MiB while training" in cost and "ms per single prediction (GPU)" in cost
+
+
+def test_refinement_table_marks_differences_inside_their_interval():
+    rng = np.random.default_rng(0)
+    days = np.repeat(np.arange(40), 6)
+    y = np.zeros(len(days))
+    names = np.array(["a"] * len(days), dtype=object)
+    noise = rng.normal(0.0, 1.0, len(days))
+    finals = {
+        "xgb": {"meta": {"label": "boosted"}, "test": [1.0 + np.zeros(len(days))]},
+        "chronos2": {"meta": {"label": "zero-shot"}, "test": [1.0 + np.zeros(len(days))]},
+        "chronos2_finetuned": {"meta": {"label": "fine-tuned"}, "test": [1.0 + 0.01 * noise]},
+    }
+
+    table = refinement_table(y, names, days, np.ones(len(days), dtype=bool), finals, "chronos2_finetuned", "xgb", 3)
+
+    assert list(table["Entity"]) == ["all with training rows", "a"]
+    assert table["dMAE vs zero-shot [95 %]"].str.endswith("n.s.").all()

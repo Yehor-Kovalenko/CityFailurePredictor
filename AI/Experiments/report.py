@@ -137,6 +137,49 @@ def pairwise_table(errors: dict, finals: dict, days, digits: int) -> pd.DataFram
     return pd.DataFrame(rows)
 
 
+def refinement_table(y, entity_names, days, seen, finals: dict, name: str, comparator: str, digits: int) -> pd.DataFrame:
+    """
+    A candidate against the one it refines (fine-tuned against zero-shot) and against the
+    comparator: MAE and the block-bootstrap interval of each difference, for the entities with
+    training rows together, the unseen ones together and every entity by itself.
+    """
+
+    base = CANDIDATES[name].refines
+    error, base_error, comparator_error = (
+        metrics.mean_absolute_errors(y, finals[other]["test"]) for other in (name, base, comparator))
+    labels = {other: finals[other]["meta"]["label"] for other in (name, base, comparator)}
+
+    groups = [("all with training rows", seen)]
+
+    if (~seen).any():
+        groups.append(("all unseen", ~seen))
+
+    groups += [(entity, entity_names == entity) for entity in sorted(set(entity_names))]
+    rows = []
+
+    for title, group in groups:
+        rows.append({
+            "Entity": title,
+            "Test rows": f"{int(group.sum()):,}",
+            f"MAE {labels[name]}": f"{error[group].mean():.{digits}f}",
+            f"MAE {labels[base]}": f"{base_error[group].mean():.{digits}f}",
+            f"dMAE vs {labels[base]} [95 %]": interval_text(
+                metrics.block_bootstrap_mae_difference(error[group], base_error[group], days[group], N_BOOT), digits),
+            f"MAE {labels[comparator]}": f"{comparator_error[group].mean():.{digits}f}",
+            f"dMAE vs {labels[comparator]} [95 %]": interval_text(
+                metrics.block_bootstrap_mae_difference(error[group], comparator_error[group], days[group], N_BOOT),
+                digits),
+        })
+
+    return pd.DataFrame(rows)
+
+
+def mean_note(notes: list, key: str, decimals: int) -> str:
+    values = [note[key] for note in notes if note.get(key) is not None]
+
+    return f"{np.mean(values):.{decimals}f}" if values else "-"
+
+
 def cost_table(finals: dict, digits: int) -> pd.DataFrame:
     rows = []
 
@@ -155,7 +198,10 @@ def cost_table(finals: dict, digits: int) -> pd.DataFrame:
             "Size": runs[0]["size"],
             "Parameters": "-" if parameters is None else f"{parameters:,}",
             "Train s (mean)": f"{np.mean([run['train_seconds'] for run in runs]):.1f}",
+            "Peak GPU MiB while training": mean_note(notes, "peak_gpu_mib", 0),
             "ms per single prediction (1 CPU thread)": f"{np.mean(latency):.2f}" if latency else "-",
+            "ms per single prediction (GPU)": mean_note(
+                [note for note in notes if note.get("device") != "cpu"], "latency_ms_on_device", 2),
             "us per prediction, batched": f"{np.mean(batch):.1f}" if batch else "-",
             "Training stopped by": ", ".join(sorted({note["stopped_by"] for note in notes if "stopped_by" in note})) or "-",
         })
@@ -241,6 +287,15 @@ def build_report(context, directory: Path) -> str:
     per_entity = pd.concat(per_entity_frames).map(lambda value: "-" if pd.isna(value) else f"{value:.{digits}f}")
     per_entity.index.name = "Entity"
     parts += ["#### Test MAE per entity (mean over seeds)", "", to_markdown(per_entity, index=True), ""]
+
+    for name, final in finals.items():
+        base = CANDIDATES[name].refines
+
+        if base in finals:
+            table = refinement_table(y, entity_names, days, seen, finals, name, comparator, digits)
+            parts += [f"#### {final['meta']['label']} against {finals[base]['meta']['label']}, per entity", "",
+                      to_markdown(table), ""]
+
     parts += ["#### Size, training time and inference time", "", to_markdown(cost_table(finals, digits)), ""]
 
     selection = selection_table(Path(directory), digits)
