@@ -38,6 +38,11 @@ class _JunctionState:
         self.left_out = deque()
 
 
+def _require_open_unit_interval(name, value):
+    if math.isnan(value) or value <= 0 or value >= 1:
+        raise ValueError(f"{name} must be between 0 and 1, got {value}")
+
+
 class TrafficAnomalyDetector:
     """
     Two signals, both per junction:
@@ -94,8 +99,7 @@ class TrafficAnomalyDetector:
         if method not in (CONFORMAL, ZSCORE):
             raise ValueError(f"Unknown anomaly method: {method!r}")
 
-        if math.isnan(alpha) or alpha <= 0 or alpha >= 1:
-            raise ValueError(f"alpha must be between 0 and 1, got {alpha}")
+        _require_open_unit_interval("alpha", alpha)
 
         # With fewer scores the smallest possible p-value, 1 / (n + 1), is above alpha.
         smallest_useful = math.ceil(1 / alpha) - 1
