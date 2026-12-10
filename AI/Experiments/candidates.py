@@ -43,6 +43,8 @@ class Candidate:
     variants: str = ""
     seeded: bool = True
     one_step_only: bool = False
+    # True when the candidate predicts only a sample of the validation rows (NaN elsewhere).
+    samples_validation: bool = False
 
     def fit_predict(self, context, config, seed, splits):
         return getattr(import_module(self.module), self.function)(context, config, seed, splits)
@@ -73,7 +75,7 @@ CANDIDATES = {candidate.name: candidate for candidate in (
     Candidate("tide", "TiDE-style", "neural", "AI.Experiments.linear_mlp", "fit_predict_tide", "variants"),
     Candidate("efficanet", "EffiCANet-style", "neural", "AI.Experiments.efficanet", "fit_predict", "variants"),
     Candidate("chronos_bolt", "Chronos-Bolt (zero-shot)", "pretrained", "AI.Experiments.foundation", "fit_predict",
-              "bolt_variants", seeded=False),
+              "bolt_variants", seeded=False, samples_validation=True),
     Candidate("chronos2", "Chronos-2 (zero-shot)", "pretrained", "AI.Experiments.foundation", "fit_predict",
-              "chronos2_variants", seeded=False),
+              "chronos2_variants", seeded=False, samples_validation=True),
 )}

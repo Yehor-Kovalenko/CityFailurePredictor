@@ -98,8 +98,11 @@ class MedianForecaster:
         inputs = torch.from_numpy(windows)
 
         if self.is_chronos2:
+            # cross_learning stays off: the rows of a batch are consecutive targets of one series,
+            # and sharing information between them would show a row the values it has to predict.
             quantiles, _ = self.pipeline.predict_quantiles(
-                inputs[:, None, :], prediction_length=horizon, quantile_levels=[0.5], batch_size=len(inputs))
+                inputs[:, None, :], prediction_length=horizon, quantile_levels=[0.5], batch_size=len(inputs),
+                cross_learning=False)
             median = torch.stack([q[0, -1, 0] for q in quantiles])
         else:
             quantiles, _ = self.pipeline.predict_quantiles(inputs, prediction_length=horizon, quantile_levels=[0.5])

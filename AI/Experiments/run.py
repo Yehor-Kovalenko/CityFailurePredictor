@@ -97,12 +97,19 @@ def data_description(args, context: Context) -> dict:
     }
 
 
-def selection_mae(context: Context, prediction) -> float:
-    """Validation MAE over the entities that have training rows: the only signal for choices."""
+def selection_mae(context: Context, prediction, sampled: bool = False) -> float:
+    """
+    Validation MAE over the entities that have training rows: the only signal for choices.
+    A missing prediction is an error unless the candidate declares that it only predicts a
+    sample of the validation rows.
+    """
 
     rows = context.rows
     seen = seen_mask(context.panel, rows.val, rows.seen_entities)
     error = np.abs(context.panel.observed[rows.val] - prediction)[seen]
+
+    if not sampled and np.isnan(error).any():
+        raise ValueError("A candidate returned no prediction for some validation rows")
 
     return float(np.nanmean(error))
 
@@ -128,7 +135,7 @@ def select(args, context: Context) -> None:
             out = candidate.fit_predict(context, config, SEEDS[0], ("val",))
             results[name] = {
                 "config": config,
-                "val_mae": selection_mae(context, out["predictions"]["val"]),
+                "val_mae": selection_mae(context, out["predictions"]["val"], candidate.samples_validation),
                 "train_seconds": out["seconds"],
                 "size": out["size"],
             }
@@ -177,7 +184,7 @@ def final(args, context: Context) -> None:
             arrays[f"test_{seed}"] = out["predictions"]["test"]
             runs.append({
                 "seed": seed,
-                "val_mae": selection_mae(context, out["predictions"]["val"]),
+                "val_mae": selection_mae(context, out["predictions"]["val"], candidate.samples_validation),
                 "train_seconds": out["seconds"],
                 "size": out["size"],
                 "parameters": out.get("parameters"),

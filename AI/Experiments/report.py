@@ -11,6 +11,7 @@ from AI.Experiments.candidates import CANDIDATES, NON_NEURAL_KINDS
 from AI.Experiments.data import seen_mask
 
 REFERENCE = "persistence"
+PAIRWISE_KINDS = ("boosted", "neural", "pretrained")
 N_BOOT = 2000
 
 
@@ -63,6 +64,7 @@ def group_summary(y, entity_names, days, finals, group, comparator, digits) -> t
     }
     reference = errors[REFERENCE]
     reference_mae = float(reference.mean())
+    comparator_label = finals[comparator]["meta"]["label"]
 
     rows, per_entity = [], {}
 
@@ -86,8 +88,9 @@ def group_summary(y, entity_names, days, finals, group, comparator, digits) -> t
             "Test RMSE": f"{np.mean(seed_rmse):.{digits}f}",
             "Skill": f"{metrics.skill(float(np.mean(seed_mae)), reference_mae):+.3f}",
             "dMAE vs persistence [95 %]": "-",
-            f"dMAE vs {finals[comparator]['meta']['label']} [95 %]": "-",
+            f"dMAE vs {comparator_label} [95 %]": "-",
             "Entities better than persistence": f"{int((table['mae'] < table['reference_mae']).sum())}/{len(table)}",
+            f"Entities better than {comparator_label}": "-",
             "Worst entity (skill)": f"{table['skill'].idxmin()} ({table['skill'].min():+.2f})",
         }
 
@@ -96,12 +99,42 @@ def group_summary(y, entity_names, days, finals, group, comparator, digits) -> t
                 metrics.block_bootstrap_mae_difference(error, reference, days[group], N_BOOT), digits)
 
         if name != comparator:
-            row[f"dMAE vs {finals[comparator]['meta']['label']} [95 %]"] = interval_text(
+            row[f"dMAE vs {comparator_label} [95 %]"] = interval_text(
                 metrics.block_bootstrap_mae_difference(error, errors[comparator], days[group], N_BOOT), digits)
+            against = metrics.per_entity_table(entity_names[group], error, errors[comparator])
+            row[f"Entities better than {comparator_label}"] = f"{int(metrics.share_better(against) * len(against))}/{len(against)}"
 
         rows.append(row)
 
-    return pd.DataFrame(rows).fillna(""), pd.DataFrame(per_entity)
+    return pd.DataFrame(rows).fillna(""), pd.DataFrame(per_entity), errors
+
+
+def pairwise_table(errors: dict, finals: dict, days, digits: int) -> pd.DataFrame:
+    """
+    MAE of the row candidate minus MAE of the column candidate for the learned candidates,
+    with "n.s." where the block-bootstrap interval of that paired difference contains 0.
+    """
+
+    names = [
+        name for name, final in finals.items()
+        if final["meta"]["kind"] in PAIRWISE_KINDS and not np.isnan(errors[name]).any()
+    ]
+    rows = []
+
+    for a in names:
+        row = {"Row minus column": finals[a]["meta"]["label"]}
+
+        for b in names:
+            if a == b:
+                row[b] = "-"
+                continue
+
+            interval = metrics.block_bootstrap_mae_difference(errors[a], errors[b], days, N_BOOT)
+            row[b] = f"{interval['difference']:+.{digits}f}" + ("" if metrics.excludes_zero(interval) else " n.s.")
+
+        rows.append(row)
+
+    return pd.DataFrame(rows)
 
 
 def cost_table(finals: dict, digits: int) -> pd.DataFrame:
@@ -196,9 +229,14 @@ def build_report(context, directory: Path) -> str:
     per_entity_frames = []
 
     for title, group in groups:
-        overall, per_entity = group_summary(y, entity_names, days, finals, group, comparator, digits)
+        overall, per_entity, errors = group_summary(y, entity_names, days, finals, group, comparator, digits)
         per_entity_frames.append(per_entity)
         parts += [f"#### {title} ({int(group.sum()):,} test rows)", "", to_markdown(overall), ""]
+
+        pairs = pairwise_table(errors, finals, days[group], digits)
+
+        if len(pairs) > 1:
+            parts += [f"#### Paired MAE differences, {title[0].lower()}{title[1:]}", "", to_markdown(pairs), ""]
 
     per_entity = pd.concat(per_entity_frames).map(lambda value: "-" if pd.isna(value) else f"{value:.{digits}f}")
     per_entity.index.name = "Entity"

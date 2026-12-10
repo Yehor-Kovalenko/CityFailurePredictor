@@ -55,6 +55,21 @@ def test_unseen_junction_is_kept_out_of_training_and_selection(context):
     prediction[seen] = context.panel.observed[context.rows.val][seen] + 2.0
 
     assert run.selection_mae(context, prediction) == pytest.approx(2.0)
+    assert "3" not in set(context.panel.entity_names(context.rows.train))
+
+    out = boosted.fit_predict_boosted(
+        context.panel, context.rows, TabularSpec(recent_lags=(1, 2)), splits=("val",), time_budget_s=0.0)
+    assert out["train_rows"] == int(np.isin(context.panel.entity_names(context.rows.train), ["1", "2"]).sum())
+
+
+def test_missing_validation_predictions_are_an_error_unless_the_candidate_samples(context):
+    prediction = context.panel.observed[context.rows.val] + 1.0
+    prediction[0] = np.nan
+
+    with pytest.raises(ValueError):
+        run.selection_mae(context, prediction)
+
+    assert run.selection_mae(context, prediction, sampled=True) == pytest.approx(1.0)
 
 
 def test_boosted_model_learns_and_reports_its_cost(context):
@@ -130,6 +145,8 @@ def test_select_final_report_round_trip(traffic_csv, tmp_path, monkeypatch, caps
     text = capsys.readouterr().out
 
     assert "Unseen entities ['3']" in text
+    assert "Entities better than XGBoost, global, rich features" in text
+    assert "Paired MAE differences" not in text
     assert "Entities with training rows" in text
     assert "XGBoost, global, rich features" in text
     assert (directory / "report.md").read_text().strip() == text.strip()
@@ -143,7 +160,10 @@ def test_report_keeps_unseen_entities_out_of_the_main_table(context, traffic_csv
     seen_rows = int(np.isin(context.panel.entity_names(context.rows.test), ["1", "2"]).sum())
 
     assert f"Entities with training rows ({seen_rows:,} test rows)" in text
-    assert "| 2/2 |" in text or "| 0/2 |" in text or "| 1/2 |" in text
+    seen_table = text.split("#### Entities with training rows")[1].split("####")[0]
+    unseen_table = text.split("#### Unseen entities")[1].split("####")[0]
+    assert "| 0/2 |" in seen_table and "/1 |" not in seen_table
+    assert "| 0/1 |" in unseen_table and "/2 |" not in unseen_table
 
 
 def test_traffic_needs_an_explicit_csv_path():

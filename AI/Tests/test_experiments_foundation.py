@@ -140,3 +140,39 @@ def test_forecasts_are_clipped_at_zero(monkeypatch):
     assert forecaster.forecast_rows(context.panel, context.rows.test[:7], 8, 1, batch_size=3).tolist() == [0.0] * 7
     assert [len(w) for w in forecaster.seen_windows] == [3, 3, 1]
 
+
+
+def test_validation_sample_never_contains_unseen_entities():
+    stamps_early = pd.date_range("2020-01-01", periods=320, freq="1h")
+    stamps_late = pd.date_range("2020-01-09", periods=128, freq="1h")
+    frame = pd.concat([
+        pd.DataFrame({"entity": "a", "timestamp": stamps_early, "value": 1.0}),
+        pd.DataFrame({"entity": "late", "timestamp": stamps_late, "value": 2.0}),
+    ], ignore_index=True)
+    panel = build_panel(frame, TINY)
+    rows = evaluation_rows(panel)
+
+    sample = foundation.validation_sample(panel, rows, size=10_000)
+
+    assert rows.unseen_entities == ("late",)
+    assert "late" in set(panel.entity_names(rows.val))
+    assert set(panel.entity_names(rows.val[sample])) == {"a"}
+
+
+def test_chronos2_is_called_without_cross_learning():
+    calls = {}
+
+    class Pipeline:
+        def predict_quantiles(self, inputs, **kwargs):
+            calls.update(kwargs, shape=tuple(inputs.shape))
+
+            return [torch.full((1, kwargs["prediction_length"], 1), 7.0) for _ in range(len(inputs))], None
+
+    forecaster = foundation.MedianForecaster.__new__(foundation.MedianForecaster)
+    forecaster.pipeline, forecaster.is_chronos2 = Pipeline(), True
+
+    out = forecaster.forecast(np.zeros((3, 8), dtype=np.float32), horizon=2)
+
+    assert out.tolist() == [7.0, 7.0, 7.0]
+    assert calls["cross_learning"] is False
+    assert calls["shape"] == (3, 1, 8) and calls["prediction_length"] == 2
