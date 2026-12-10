@@ -130,11 +130,13 @@ class NotificationService {
   }
 }
 
+// The id becomes part of the request path, so only plain identifiers are sent.
+const HOUSEHOLD_ID = /^[A-Za-z0-9_.:-]{1,100}$/;
+
 class ForecastService {
   private api = createApiClient();
 
-  // The trailing slash is deliberate: the gateway opens only paths below
-  // "/decision/households/" to ROLE_USER.
+  // Household forecasts are served to administrators only.
   async getHouseholds(query?: string): Promise<string[]> {
     const response = await this.api.get<string[]>("/decision/households/", {
       params: query ? { q: query } : {},
@@ -143,6 +145,10 @@ class ForecastService {
   }
 
   async getHouseholdForecast(householdId: string, limit?: number): Promise<ForecastPoint[]> {
+    if (!HOUSEHOLD_ID.test(householdId)) {
+      throw new Error("Invalid household id");
+    }
+
     const response = await this.api.get<ForecastPoint[]>(
       `/decision/households/${encodeURIComponent(householdId)}/forecast`,
       { params: limit ? { limit } : {} },
