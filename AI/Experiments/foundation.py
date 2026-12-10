@@ -79,11 +79,18 @@ def validation_sample(panel, rows, size: int = VAL_SAMPLE, seed: int = SAMPLE_SE
 class MedianForecaster:
     """Wraps a Chronos pipeline: windows in, median forecast of the last requested step out."""
 
-    def __init__(self, model: str, device: str):
-        from chronos import BaseChronosPipeline
+    def __init__(self, model: str, device: str, checkpoint=None):
+        """`checkpoint`: a local directory with fine-tuned Chronos-2 weights, instead of the hub weights."""
 
-        self.pipeline = BaseChronosPipeline.from_pretrained(MODEL_IDS[model], device_map=device)
+        from chronos import BaseChronosPipeline, Chronos2Pipeline
+
         self.is_chronos2 = model == "chronos-2"
+
+        if checkpoint is None:
+            self.pipeline = BaseChronosPipeline.from_pretrained(MODEL_IDS[model], device_map=device)
+        else:
+            # Only the Chronos-2 loader reads a LoRA adapter directory (and merges the adapter).
+            self.pipeline = Chronos2Pipeline.from_pretrained(str(checkpoint), device_map=device)
 
     def parameters(self) -> int:
         return int(sum(p.numel() for p in self.pipeline.model.parameters()))
@@ -120,13 +127,13 @@ class MedianForecaster:
         return np.maximum(out, 0.0)
 
 
-def fit_predict(context, config, seed, splits=("val",)):
-    """The validation split is only predicted on its seeded sample; every test row is predicted."""
+def predict_and_time(forecaster, context, length: int, splits) -> dict:
+    """
+    Predictions of a ready forecaster plus its inference cost. The validation split is only
+    predicted on its seeded sample; every test row is predicted.
+    """
 
     panel, rows, horizon = context.panel, context.rows, context.horizon
-    forecaster = MedianForecaster(config["model"], context.device)
-    length = config["context"]
-
     predictions, predicted, started = {}, 0, time.perf_counter()
 
     for split in splits:
@@ -153,19 +160,27 @@ def fit_predict(context, config, seed, splits=("val",)):
         finally:
             torch.set_num_threads(threads)
 
-    parameters = forecaster.parameters()
-
     return {
         "predictions": predictions,
-        "seconds": 0.0,
-        "size": f"{parameters:,} parameters (pretrained), {length}-step context",
-        "parameters": parameters,
+        "parameters": forecaster.parameters(),
         "latency_ms": cpu_latency,
         "batch_us_per_prediction": batch_us,
         "notes": {
-            "model_id": MODEL_IDS[config["model"]],
             "device": context.device,
             "latency_ms_on_device": device_latency,
             "validation_rows_scored": int(len(validation_sample(panel, rows))),
         },
     }
+
+
+def fit_predict(context, config, seed, splits=("val",)):
+    """Zero-shot: nothing is fitted, the hub weights predict as they are."""
+
+    length = config["context"]
+    out = predict_and_time(MedianForecaster(config["model"], context.device), context, length, splits)
+
+    out["seconds"] = 0.0
+    out["size"] = f"{out['parameters']:,} parameters (pretrained), {length}-step context"
+    out["notes"]["model_id"] = MODEL_IDS[config["model"]]
+
+    return out
