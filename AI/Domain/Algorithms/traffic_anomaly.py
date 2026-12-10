@@ -94,7 +94,7 @@ class TrafficAnomalyDetector:
         if method not in (CONFORMAL, ZSCORE):
             raise ValueError(f"Unknown anomaly method: {method!r}")
 
-        if not 0 < alpha < 1:
+        if math.isnan(alpha) or alpha <= 0 or alpha >= 1:
             raise ValueError(f"alpha must be between 0 and 1, got {alpha}")
 
         # With fewer scores the smallest possible p-value, 1 / (n + 1), is above alpha.
