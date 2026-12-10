@@ -22,6 +22,20 @@ class RouteAuthorizationServiceTest {
     }
 
     @Test
+    void userCanReplanRoutes() {
+        assertThat(service.hasAccess("/ai/routes/replan", HttpMethod.POST, "ROLE_USER")).isTrue();
+        assertThat(service.hasAccess("/ai/routes/replan", HttpMethod.GET, "ROLE_USER")).isFalse();
+    }
+
+    @Test
+    void userCanOnlyReadHouseholdForecasts() {
+        assertThat(service.hasAccess("/decision/households/MAC000002/forecast", HttpMethod.GET, "ROLE_USER")).isTrue();
+        assertThat(service.hasAccess("/decision/households/MAC000002/forecast", HttpMethod.POST, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/decision/decisions", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/decision/test-prediction", HttpMethod.POST, "ROLE_USER")).isFalse();
+    }
+
+    @Test
     void adminCanReachAiService() {
         assertThat(service.hasAccess("/ai/health", HttpMethod.GET, "ROLE_ADMIN")).isTrue();
     }

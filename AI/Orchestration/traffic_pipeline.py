@@ -1,8 +1,9 @@
 import logging
 import math
+import threading
 from datetime import timedelta
 
-from AI.Domain.Algorithms.traffic_anomaly import ObservationAssessment, TrafficAnomalyDetector
+from AI.Domain.Algorithms.traffic_anomaly import TrafficAnomalyDetector
 from AI.Orchestration.prediction_event_mapper import PredictionEventMapper, to_java_instant
 from AI.Orchestration.reading_history import ReadingHistory
 
@@ -20,14 +21,31 @@ class TrafficPredictionPipeline:
     - what is expected in the next hour and whether that means congestion.
     """
 
-    def __init__(self, traffic_service, producer, detector: TrafficAnomalyDetector, history: ReadingHistory | None = None):
+    def __init__(
+            self,
+            traffic_service,
+            producer,
+            detector: TrafficAnomalyDetector,
+            history: ReadingHistory | None = None,
+            junction_locations: dict | None = None,
+    ):
         self.traffic_service = traffic_service
         self.producer = producer
         self.detector = detector
         self.history = history or ReadingHistory(window_size=traffic_service.window_size, step=HOUR)
 
+        if junction_locations is None:
+            raw_config = getattr(traffic_service, "config", {}).get("raw", {})
+            junction_locations = raw_config.get("junction_locations", {})
+
+        self.junction_locations = {str(junction): location for junction, location in junction_locations.items()}
+
         # junction id -> forecast made for the next expected reading
         self._forecasts: dict[str, dict] = {}
+
+        # What other threads may read (see latest_forecasts)
+        self._latest: dict[str, dict] = {}
+        self._latest_lock = threading.Lock()
 
     def handle(self, request) -> None:
         reading = request.data
@@ -48,7 +66,7 @@ class TrafficPredictionPipeline:
             logger.warning("Ignoring invalid reading junction_id=%s vehicles=%s", junction_id, reading.vehicles)
             return
 
-        observation = self._assess_observation(reading)
+        observation, assessment = self._assess_observation(reading)
 
         window = self.history.add(junction_id, reading.reading_timestamp, float(reading.vehicles))
 
@@ -74,21 +92,40 @@ class TrafficPredictionPipeline:
             "expected": self.detector.congestion_expected(junction_id, predicted),
         }
 
+        interval = self._interval(junction_id, result, predicted)
+
         event = PredictionEventMapper.from_traffic_result(
             reading=reading,
             inference_result=result,
             observation=observation,
             congestion=congestion,
+            interval=interval,
+            junction_location=self.junction_locations.get(junction_id),
         )
 
         self.producer.publish(key=junction_id, event=event)
 
-        # Stored only after a successful publish, so a retry of this reading is
-        # still compared with the forecast made for it.
+        # Everything below happens only after a successful publish, so a retry
+        # of this reading is compared with the same forecast and the same
+        # calibration scores, and is counted once.
+        if assessment is not None:
+            self.detector.commit(junction_id, reading.reading_timestamp, assessment)
+
         self._forecasts[junction_id] = {
             **result,
-            "made_after_anomaly": observation["anomalyType"] if observation else None,
+            "interval": interval,
+            "made_after_anomaly": self._anomaly_going_on(junction_id, result, observation),
         }
+
+        threshold = congestion["threshold"]
+
+        with self._latest_lock:
+            self._latest[junction_id] = {
+                "target_timestamp": result["target_timestamp"],
+                "predicted_vehicles": predicted,
+                "congestion_threshold": threshold,
+                "congestion_ratio": predicted / threshold if threshold else None,
+            }
 
         logger.info(
             "Traffic prediction published junction_id=%s predicted=%.1f congestion=%s anomaly=%s",
@@ -98,35 +135,86 @@ class TrafficPredictionPipeline:
             observation["anomalyType"] if observation else None,
         )
 
-    def _assess_observation(self, reading) -> dict | None:
+    def latest_forecasts(self) -> dict[str, dict]:
+        """
+        Latest published forecast per junction id: target_timestamp,
+        predicted_vehicles, congestion_threshold and congestion_ratio
+        (predicted / threshold, None without a threshold). Returns a copy and is
+        safe to call from another thread, e.g. a request handler.
+        """
+        with self._latest_lock:
+            return {junction_id: dict(forecast) for junction_id, forecast in self._latest.items()}
+
+    def _interval(self, junction_id, result, predicted) -> tuple[float, float] | None:
+        """95 % interval of a forecast: conformal once the junction is warm, else the model's."""
+
+        # The same reading again (redelivery): the hour keeps the interval
+        # that was published for it the first time.
+        previous = self._forecasts.get(junction_id)
+
+        if previous and previous["target_timestamp"] == result["target_timestamp"]:
+            return previous["interval"]
+
+        uncertainty = result.get("uncertainty")
+        interval = self.detector.interval(junction_id, predicted)
+
+        if interval is None and uncertainty:
+            interval = (max(0.0, uncertainty["lower_95"]), max(0.0, uncertainty["upper_95"]))
+
+        return interval
+
+    def _anomaly_going_on(self, junction_id, result, observation) -> str | None:
+        if observation:
+            return observation["anomalyType"]
+
+        # The same reading again (redelivery): it has no observation of its
+        # own, but what was known about its hour still holds.
+        previous = self._forecasts.get(junction_id)
+
+        if previous and previous["target_timestamp"] == result["target_timestamp"]:
+            return previous["made_after_anomaly"]
+
+        return None
+
+    def _assess_observation(self, reading):
+        """
+        Returns the observation part of the event and the detector's own
+        verdict, which is what the calibration is updated with.
+        """
         forecast = self._forecasts.get(reading.junction_id)
 
         if forecast is None or forecast["target_timestamp"] != reading.reading_timestamp:
-            return None
+            return None, None
 
-        uncertainty = forecast.get("uncertainty")
-
-        if not uncertainty:
-            return None
-
+        interval = forecast.get("interval") or (None, None)
+        uncertainty = forecast.get("uncertainty") or {}
         expected = max(0.0, forecast["next_prediction"])
-        assessment = self.detector.assess_observation(reading.vehicles, expected, uncertainty["std"])
+
+        # The verdict as the detector gave it goes to commit(): a reading it
+        # flagged stays out of the calibration even when the rule below does
+        # not report it, because its forecast was made from the jam.
+        assessment = self.detector.assess(reading.junction_id, reading.vehicles, expected, uncertainty.get("std"))
+        anomaly_type = assessment.anomaly_type
 
         # A forecast made right after a jam expects the jam to go on. Traffic
         # going back to normal then looks like a DROP (and the other way round
         # after a DROP); that is the end of the anomaly, not a new one.
         previous_anomaly = forecast.get("made_after_anomaly")
 
-        if assessment.is_anomaly and previous_anomaly and assessment.anomaly_type != previous_anomaly:
-            assessment = ObservationAssessment(None, assessment.score)
+        if anomaly_type and previous_anomaly and anomaly_type != previous_anomaly:
+            anomaly_type = None
 
-        return {
+        observation = {
             "timestamp": to_java_instant(reading.reading_timestamp),
             "vehicles": float(reading.vehicles),
             "expectedVehicles": expected,
-            "lowerBoundVehicles": max(0.0, uncertainty["lower_95"]),
-            "upperBoundVehicles": max(0.0, uncertainty["upper_95"]),
-            "anomaly": assessment.is_anomaly,
-            "anomalyType": assessment.anomaly_type,
+            "lowerBoundVehicles": interval[0],
+            "upperBoundVehicles": interval[1],
+            "anomaly": anomaly_type is not None,
+            "anomalyType": anomaly_type,
             "anomalyScore": round(assessment.score, 3),
+            "pValue": None if assessment.p_value is None else round(assessment.p_value, 6),
+            "detector": assessment.detector,
         }
+
+        return observation, assessment
