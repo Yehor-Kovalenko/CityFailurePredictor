@@ -22,6 +22,32 @@ class RouteAuthorizationServiceTest {
     }
 
     @Test
+    void userCanReplanRoutes() {
+        assertThat(service.hasAccess("/ai/routes/replan", HttpMethod.POST, "ROLE_USER")).isTrue();
+        assertThat(service.hasAccess("/ai/routes/replan", HttpMethod.GET, "ROLE_USER")).isFalse();
+    }
+
+    @Test
+    void householdForecastsAreForAdminsOnly() {
+        assertThat(service.hasAccess("/decision/households", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/decision/households/", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/decision/households/MAC000002/forecast", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/decision/households/MAC000002/forecast", HttpMethod.GET, "ROLE_ADMIN")).isTrue();
+        assertThat(service.hasAccess("/decision/decisions", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/decision/test-prediction", HttpMethod.POST, "ROLE_USER")).isFalse();
+    }
+
+    @Test
+    void userCannotLeaveAnAllowedPrefixWithDotSegments() {
+        assertThat(service.hasAccess("/decision/households/../decisions", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/decision/households/%2e%2e/decisions", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/decision/households/%2E%2E/decisions", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/incidents//../decision/decisions", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/incidents/../decision/decisions", HttpMethod.GET, "ROLE_USER")).isFalse();
+        assertThat(service.hasAccess("/incidents/all", HttpMethod.GET, "ROLE_USER")).isTrue();
+    }
+
+    @Test
     void adminCanReachAiService() {
         assertThat(service.hasAccess("/ai/health", HttpMethod.GET, "ROLE_ADMIN")).isTrue();
     }

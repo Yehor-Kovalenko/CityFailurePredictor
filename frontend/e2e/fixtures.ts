@@ -43,6 +43,29 @@ export const NOTIFICATIONS = [
   },
 ];
 
+export const HOUSEHOLDS = ["MAC000002", "household-with-a-long-identifier-0001"];
+
+const RISK_BY_KWH = [
+  [2.5, "CRITICAL"],
+  [1.8, "HIGH"],
+  [1.2, "MEDIUM"],
+] as const;
+
+/** Two days of half-hourly forecasts with an evening peak, ending now. */
+export const FORECAST = Array.from({ length: 96 }, (_, index) => {
+  const predictedKwh = 0.4 + 2.4 * Math.max(0, Math.sin(((index % 48) / 48) * Math.PI)) ** 4;
+  return {
+    targetTimestamp: new Date(now - (95 - index) * 1_800_000).toISOString(),
+    predictedKwh,
+    lowerBoundKwh: predictedKwh * 0.7,
+    upperBoundKwh: predictedKwh * 1.4,
+    confidence: 0.95,
+    riskLevel: RISK_BY_KWH.find(([threshold]) => predictedKwh >= threshold)?.[1] ?? "LOW",
+    modelType: "ngboost",
+    modelVersion: "e2e",
+  };
+});
+
 export async function bootstrapApp(page: Page): Promise<void> {
   await page.addInitScript(
     ([key, session]) => window.localStorage.setItem(key, session),
@@ -59,6 +82,8 @@ export async function bootstrapApp(page: Page): Promise<void> {
 
   await page.route(/\/incidents\/all(\?.*)?$/, (route) => route.fulfill({ json: INCIDENTS }));
   await page.route(/\/notifications$/, (route) => route.fulfill({ json: NOTIFICATIONS }));
+  await page.route(/\/decision\/households\/(\?.*)?$/, (route) => route.fulfill({ json: HOUSEHOLDS }));
+  await page.route(/\/decision\/households\/[^/]+\/forecast(\?.*)?$/, (route) => route.fulfill({ json: FORECAST }));
   await page.route(/tile\.openstreetmap\.org|cdnjs\.cloudflare\.com/, (route) => route.abort());
 }
 

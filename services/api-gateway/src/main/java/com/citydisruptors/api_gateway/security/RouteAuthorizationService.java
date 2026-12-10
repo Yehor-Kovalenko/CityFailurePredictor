@@ -57,6 +57,15 @@ public class RouteAuthorizationService {
 
     private boolean hasUserAccess(String path, HttpMethod method) {
         /*
+         * The rules below match on prefixes. A path with dot segments could match a user
+         * prefix here and be resolved to another, admin-only path by the service behind.
+         */
+        String lowerCasePath = path.toLowerCase(java.util.Locale.ROOT);
+        if (lowerCasePath.contains("..") || lowerCasePath.contains("%2e") || lowerCasePath.contains("//")) {
+            return false;
+        }
+
+        /*
          * Auth Service
          */
         if (path.startsWith("/auth/users")) {
@@ -110,7 +119,7 @@ public class RouteAuthorizationService {
         /*
          * AI Service
          */
-        if (path.equals("/ai/routes/optimize")) {
+        if (path.equals("/ai/routes/optimize") || path.equals("/ai/routes/replan")) {
             return method == HttpMethod.POST;
         }
 

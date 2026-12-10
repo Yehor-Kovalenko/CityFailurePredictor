@@ -72,6 +72,37 @@ for (const viewport of VIEWPORTS) {
       }
     });
 
+    test("consumption forecast chart fits", async ({ page }, testInfo) => {
+      await bootstrapApp(page);
+      await page.goto("/");
+      await page
+        .getByRole("navigation", { name: "Main navigation" })
+        .getByRole("button", { name: "Analytics" })
+        .click();
+
+      const chart = page.getByRole("img", { name: /Predicted consumption of household MAC000002: 96 values/ });
+      await expect(chart).toBeVisible();
+      await expect(page.getByLabel("Household", { exact: true })).toHaveValue("MAC000002");
+      await expectNothingCutOff(page);
+
+      // The content area scrolls on its own, so a chart that is too wide would not widen the page.
+      const main = page.getByRole("main");
+      expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      const box = await chart.boundingBox();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
+
+      await page.getByRole("slider", { name: /Forecast chart/ }).focus();
+      await page.keyboard.press("End");
+      await expect(page.getByText(/interval \d+\.\d+–\d+\.\d+ kWh/)).toBeVisible();
+      await expectNothingCutOff(page);
+
+      await testInfo.attach("forecast.png", {
+        body: await page.screenshot({ fullPage: true }),
+        contentType: "image/png",
+      });
+    });
+
     test("activity feed is reachable", async ({ page }) => {
       await bootstrapApp(page);
       await page.goto("/");

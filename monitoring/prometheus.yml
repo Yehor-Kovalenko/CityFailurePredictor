@@ -67,6 +67,13 @@ scrape_configs:
         labels:
           application: 'notification-service'
 
+  - job_name: 'ai-service'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: [ 'ai-service:8090' ]
+        labels:
+          application: 'ai-service'
+
   - job_name: 'kafka'
     static_configs:
       - targets: [ 'kafka-exporter:9308' ]

@@ -2,18 +2,26 @@ import os
 import threading
 from contextlib import asynccontextmanager
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import JSONResponse
 
 import logging
 from AI.Domain.Algorithms.VRPTW import InfeasibleInstanceError
-from AI.Domain.Algorithms.traffic_anomaly import TrafficAnomalyDetector
+from AI.Domain.Algorithms.traffic_anomaly import build_traffic_detector
+from AI.Orchestration.forecast_metrics import ForecastMetrics
 from AI.Orchestration.kafka_config_loader import KafkaConfigLoader
 from AI.Orchestration.kafka_consumer import ElectricityReadingKafkaConsumer, TrafficReadingKafkaConsumer
 from AI.Orchestration.kafka_prediction_producer import PredictionKafkaProducer
 from AI.Orchestration.prediction_pipeline import ElectricityPredictionPipeline
 from AI.Orchestration.request_manager import RequestManager
-from AI.Orchestration.routes_api import RouteOptimizationRequest, RouteOptimizationResponse, optimize_routes
+from AI.Orchestration.routes_api import (
+    RouteOptimizationRequest,
+    RouteOptimizationResponse,
+    RouteReplanRequest,
+    RouteReplanResponse,
+    optimize_routes,
+    replan_routes,
+)
 from AI.Orchestration.traffic_pipeline import TrafficPredictionPipeline
 
 logging.basicConfig(
@@ -46,6 +54,7 @@ async def lifespan(_app):
 app = FastAPI(title="AI Service", lifespan=lifespan)
 
 request_manager = RequestManager()
+forecast_metrics = ForecastMetrics()
 
 kafka_config = KafkaConfigLoader.load(KAFKA_CONFIG_PATH)
 prediction_producer = PredictionKafkaProducer(kafka_config)
@@ -53,6 +62,7 @@ prediction_producer = PredictionKafkaProducer(kafka_config)
 pipeline = ElectricityPredictionPipeline(
     energy_service=request_manager.energy_service,
     producer=prediction_producer,
+    metrics=forecast_metrics.stream("electricity"),
 )
 
 traffic_kafka_config = KafkaConfigLoader.load(KAFKA_CONFIG_PATH, stream="traffic")
@@ -60,7 +70,8 @@ traffic_kafka_config = KafkaConfigLoader.load(KAFKA_CONFIG_PATH, stream="traffic
 traffic_pipeline = TrafficPredictionPipeline(
     traffic_service=request_manager.traffic_anomaly_service,
     producer=PredictionKafkaProducer(traffic_kafka_config),
-    detector=TrafficAnomalyDetector(**request_manager.traffic_anomaly_service.config.get("anomaly", {})),
+    detector=build_traffic_detector(request_manager.traffic_anomaly_service.config.get("anomaly")),
+    metrics=forecast_metrics.stream("traffic"),
 )
 
 consumer_failed = threading.Event()
@@ -77,10 +88,24 @@ def health():
     return {"status": "UP", "service": "ai-service"}
 
 
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    # Only numbers the Kafka threads have already computed; see ForecastMetrics.
+    return Response(content=forecast_metrics.render(), headers={"Content-Type": forecast_metrics.content_type})
+
+
 @app.post("/routes/optimize", response_model=RouteOptimizationResponse)
 def routes_optimize(body: RouteOptimizationRequest):
     try:
-        return optimize_routes(request_manager, body)
+        return optimize_routes(request_manager, body, traffic_pipeline.latest_forecasts)
+    except InfeasibleInstanceError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/routes/replan", response_model=RouteReplanResponse)
+def routes_replan(body: RouteReplanRequest):
+    try:
+        return replan_routes(request_manager, body, traffic_pipeline.latest_forecasts)
     except InfeasibleInstanceError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

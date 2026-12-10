@@ -7,5 +7,16 @@
     "window_size": 24,
     "lookback_hours": 72,
     "horizon": 48
+  },
+  "typical": {
+    "smoothing": 0.1
+  },
+  "monitoring": {
+    "window": 48,
+    "min_pairs": 24,
+    "min_entities": 10,
+    "margin": 0.10,
+    "hold_windows": 7,
+    "fallback_enabled": false
   }
 }

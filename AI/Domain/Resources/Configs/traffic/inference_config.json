@@ -16,9 +16,30 @@
   },
 
   "anomaly": {
+    "method": "conformal",
+    "alpha": 0.01,
+    "window": 720,
+    "scale_floor": 5,
+    "max_consecutive_excluded": 6,
     "z_threshold": 3.0,
     "min_relative_deviation": 0.5,
     "congestion_thresholds": {"1": 89, "2": 30, "3": 30, "4": 13}
+  },
+
+  "monitoring": {
+    "window": 24,
+    "min_pairs": 12,
+    "min_entities": 2,
+    "margin": 0.10,
+    "hold_windows": 7,
+    "fallback_enabled": false
+  },
+
+  "junction_locations": {
+    "1": {"lat": 51.7592, "lon": 19.4559},
+    "2": {"lat": 51.7731, "lon": 19.4512},
+    "3": {"lat": 51.7694, "lon": 19.4671},
+    "4": {"lat": 51.7607, "lon": 19.5002}
   },
 
   "data": {

@@ -1,0 +1,679 @@
+{
+ "solver": {
+  "loose_20": {
+   "routes": [
+    [
+     0,
+     11,
+     16,
+     8,
+     4,
+     7,
+     6,
+     12,
+     0
+    ],
+    [
+     0,
+     19,
+     20,
+     17,
+     10,
+     13,
+     14,
+     15,
+     9,
+     1,
+     5,
+     0
+    ],
+    [
+     0,
+     18,
+     2,
+     3,
+     0
+    ]
+   ],
+   "cost": 512.2911515469502
+  },
+  "tight_30": {
+   "routes": [
+    [
+     0,
+     18,
+     26,
+     12,
+     19,
+     24,
+     3,
+     0
+    ],
+    [
+     0,
+     8,
+     30,
+     1,
+     23,
+     5,
+     14,
+     15,
+     27,
+     0
+    ],
+    [
+     0,
+     28,
+     13,
+     29,
+     21,
+     2,
+     25,
+     4,
+     17,
+     0
+    ],
+    [
+     0,
+     22,
+     11,
+     10,
+     6,
+     16,
+     7,
+     9,
+     20,
+     0
+    ]
+   ],
+   "cost": 661.1993695235293
+  },
+  "many_routes_40": {
+   "routes": [
+    [
+     0,
+     22,
+     16,
+     20,
+     26,
+     0
+    ],
+    [
+     0,
+     28,
+     5,
+     18,
+     32,
+     27,
+     0
+    ],
+    [
+     0,
+     11,
+     37,
+     35,
+     31,
+     19,
+     7,
+     40,
+     0
+    ],
+    [
+     0,
+     39,
+     4,
+     12,
+     34,
+     2,
+     36,
+     0
+    ],
+    [
+     0,
+     3,
+     33,
+     6,
+     0
+    ],
+    [
+     0,
+     17,
+     38,
+     14,
+     21,
+     0
+    ],
+    [
+     0,
+     24,
+     29,
+     23,
+     1,
+     15,
+     30,
+     0
+    ],
+    [
+     0,
+     10,
+     9,
+     25,
+     13,
+     8,
+     0
+    ]
+   ],
+   "cost": 952.092379689945
+  },
+  "tight_60_late_tabu": {
+   "routes": [
+    [
+     0,
+     2,
+     28,
+     19,
+     43,
+     25,
+     49,
+     23,
+     21,
+     17,
+     60,
+     52,
+     40,
+     18,
+     0
+    ],
+    [
+     0,
+     58,
+     22,
+     15,
+     31,
+     6,
+     14,
+     32,
+     0
+    ],
+    [
+     0,
+     4,
+     1,
+     34,
+     46,
+     37,
+     20,
+     9,
+     0
+    ],
+    [
+     0,
+     44,
+     48,
+     53,
+     26,
+     16,
+     47,
+     41,
+     51,
+     13,
+     36,
+     0
+    ],
+    [
+     0,
+     30,
+     55,
+     57,
+     3,
+     5,
+     27,
+     56,
+     39,
+     0
+    ],
+    [
+     0,
+     38,
+     29,
+     59,
+     42,
+     24,
+     33,
+     45,
+     54,
+     50,
+     0
+    ],
+    [
+     0,
+     10,
+     35,
+     12,
+     8,
+     11,
+     7,
+     0
+    ]
+   ],
+   "cost": 1204.3668561014838
+  },
+  "tight_25_tabu_every_iteration": {
+   "routes": [
+    [
+     0,
+     13,
+     5,
+     8,
+     16,
+     11,
+     10,
+     3,
+     23,
+     17,
+     0
+    ],
+    [
+     0,
+     12,
+     15,
+     21,
+     22,
+     2,
+     1,
+     24,
+     20,
+     4,
+     0
+    ],
+    [
+     0,
+     18,
+     9,
+     14,
+     25,
+     19,
+     6,
+     7,
+     0
+    ]
+   ],
+   "cost": 621.7259478929624
+  },
+  "single_route_35": {
+   "routes": [
+    [
+     0,
+     17,
+     31,
+     28,
+     15,
+     27,
+     34,
+     25,
+     26,
+     2,
+     33,
+     23,
+     30,
+     12,
+     19,
+     4,
+     24,
+     18,
+     1,
+     3,
+     29,
+     7,
+     14,
+     13,
+     22,
+     32,
+     16,
+     11,
+     10,
+     8,
+     21,
+     9,
+     20,
+     35,
+     6,
+     5,
+     0
+    ]
+   ],
+   "cost": 507.29134153198913
+  }
+ },
+ "tabu": {
+  "routes": [
+   [
+    0,
+    19,
+    20,
+    13,
+    9,
+    1,
+    3,
+    8,
+    12,
+    0
+   ],
+   [
+    0,
+    2,
+    28,
+    23,
+    10,
+    14,
+    30,
+    25,
+    0
+   ],
+   [
+    0,
+    17,
+    11,
+    29,
+    5,
+    27,
+    0
+   ],
+   [
+    0,
+    7,
+    22,
+    18,
+    6,
+    16,
+    24,
+    21,
+    0
+   ],
+   [
+    0,
+    26,
+    15,
+    4,
+    0
+   ]
+  ]
+ },
+ "two_opt": {
+  "route": [
+   0,
+   14,
+   7,
+   8,
+   15,
+   6,
+   1,
+   18,
+   4,
+   2,
+   12,
+   9,
+   16,
+   3,
+   11,
+   17,
+   5,
+   13,
+   10,
+   0
+  ]
+ },
+ "api": {
+  "euclidean_windows": {
+   "totalDistance": 228.06916120202033,
+   "vehiclesUsed": 4,
+   "routes": [
+    {
+     "vehicle": 1,
+     "distance": 83.57469966220492,
+     "load": 39.0,
+     "stops": [
+      {
+       "customerId": "c16",
+       "arrivalTime": 5.0,
+       "departureTime": 7.0
+      },
+      {
+       "customerId": "c8",
+       "arrivalTime": 14.834629282649473,
+       "departureTime": 16.834629282649473
+      },
+      {
+       "customerId": "c19",
+       "arrivalTime": 21.0,
+       "departureTime": 23.0
+      },
+      {
+       "customerId": "c18",
+       "arrivalTime": 30.998215464224838,
+       "departureTime": 32.99821546422484
+      },
+      {
+       "customerId": "c12",
+       "arrivalTime": 39.76500938056738,
+       "departureTime": 41.76500938056738
+      },
+      {
+       "customerId": "c1",
+       "arrivalTime": 46.60945386997448,
+       "departureTime": 48.60945386997448
+      },
+      {
+       "customerId": "c21",
+       "arrivalTime": 53.38046999433154,
+       "departureTime": 55.38046999433154
+      },
+      {
+       "customerId": "c20",
+       "arrivalTime": 70.30340327099407,
+       "departureTime": 72.30340327099407
+      },
+      {
+       "customerId": "c6",
+       "arrivalTime": 82.33181482914512,
+       "departureTime": 84.33181482914512
+      },
+      {
+       "customerId": "c2",
+       "arrivalTime": 92.03202830181469,
+       "departureTime": 94.03202830181469
+      }
+     ]
+    },
+    {
+     "vehicle": 2,
+     "distance": 64.88082101383765,
+     "load": 40.0,
+     "stops": [
+      {
+       "customerId": "c0",
+       "arrivalTime": 15.402354967525742,
+       "departureTime": 17.402354967525742
+      },
+      {
+       "customerId": "c15",
+       "arrivalTime": 22.64272380913839,
+       "departureTime": 24.64272380913839
+      },
+      {
+       "customerId": "c23",
+       "arrivalTime": 32.878931981601326,
+       "departureTime": 34.878931981601326
+      },
+      {
+       "customerId": "c9",
+       "arrivalTime": 37.623928316156636,
+       "departureTime": 39.623928316156636
+      },
+      {
+       "customerId": "c7",
+       "arrivalTime": 43.922599234896175,
+       "departureTime": 45.922599234896175
+      },
+      {
+       "customerId": "c10",
+       "arrivalTime": 49.647088976949604,
+       "departureTime": 51.647088976949604
+      },
+      {
+       "customerId": "c11",
+       "arrivalTime": 63.76586374367848,
+       "departureTime": 65.76586374367848
+      }
+     ]
+    },
+    {
+     "vehicle": 3,
+     "distance": 63.29843203130938,
+     "load": 38.0,
+     "stops": [
+      {
+       "customerId": "c13",
+       "arrivalTime": 12.0,
+       "departureTime": 14.0
+      },
+      {
+       "customerId": "c22",
+       "arrivalTime": 19.775843796376236,
+       "departureTime": 21.775843796376236
+      },
+      {
+       "customerId": "c3",
+       "arrivalTime": 29.0,
+       "departureTime": 31.0
+      },
+      {
+       "customerId": "c14",
+       "arrivalTime": 47.186656850628104,
+       "departureTime": 49.186656850628104
+      },
+      {
+       "customerId": "c5",
+       "arrivalTime": 58.61776994235319,
+       "departureTime": 60.61776994235319
+      },
+      {
+       "customerId": "c17",
+       "arrivalTime": 66.11301382969775,
+       "departureTime": 68.11301382969775
+      }
+     ]
+    },
+    {
+     "vehicle": 4,
+     "distance": 16.315208494668326,
+     "load": 7.0,
+     "stops": [
+      {
+       "customerId": "c4",
+       "arrivalTime": 19.0,
+       "departureTime": 21.0
+      }
+     ]
+    }
+   ]
+  },
+  "haversine": {
+   "totalDistance": 49.787234464626906,
+   "vehiclesUsed": 3,
+   "routes": [
+    {
+     "vehicle": 1,
+     "distance": 20.769231907664846,
+     "load": 15.0,
+     "stops": [
+      {
+       "customerId": "h5",
+       "arrivalTime": 2.764967177656202,
+       "departureTime": 2.764967177656202
+      },
+      {
+       "customerId": "h7",
+       "arrivalTime": 6.475518885615131,
+       "departureTime": 6.475518885615131
+      },
+      {
+       "customerId": "h2",
+       "arrivalTime": 12.64311303930629,
+       "departureTime": 12.64311303930629
+      },
+      {
+       "customerId": "h0",
+       "arrivalTime": 15.112648058980565,
+       "departureTime": 15.112648058980565
+      },
+      {
+       "customerId": "h1",
+       "arrivalTime": 18.288244027992732,
+       "departureTime": 18.288244027992732
+      }
+     ]
+    },
+    {
+     "vehicle": 2,
+     "distance": 16.87003751773823,
+     "load": 15.0,
+     "stops": [
+      {
+       "customerId": "h10",
+       "arrivalTime": 1.3861858338294544,
+       "departureTime": 1.3861858338294544
+      },
+      {
+       "customerId": "h6",
+       "arrivalTime": 5.476058289293177,
+       "departureTime": 5.476058289293177
+      },
+      {
+       "customerId": "h4",
+       "arrivalTime": 7.939688192825827,
+       "departureTime": 7.939688192825827
+      },
+      {
+       "customerId": "h9",
+       "arrivalTime": 10.501732274873053,
+       "departureTime": 10.501732274873053
+      },
+      {
+       "customerId": "h11",
+       "arrivalTime": 12.884166236554382,
+       "departureTime": 12.884166236554382
+      }
+     ]
+    },
+    {
+     "vehicle": 3,
+     "distance": 12.147965039223838,
+     "load": 12.0,
+     "stops": [
+      {
+       "customerId": "h12",
+       "arrivalTime": 2.148663518623047,
+       "departureTime": 2.148663518623047
+      },
+      {
+       "customerId": "h13",
+       "arrivalTime": 4.773488417090131,
+       "departureTime": 4.773488417090131
+      },
+      {
+       "customerId": "h8",
+       "arrivalTime": 5.822451271835395,
+       "departureTime": 5.822451271835395
+      },
+      {
+       "customerId": "h3",
+       "arrivalTime": 7.365194190208523,
+       "departureTime": 7.365194190208523
+      }
+     ]
+    }
+   ]
+  }
+ }
+}
