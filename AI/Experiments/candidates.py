@@ -45,6 +45,8 @@ class Candidate:
     one_step_only: bool = False
     # True when the candidate predicts only a sample of the validation rows (NaN elsewhere).
     samples_validation: bool = False
+    # Name of the candidate this one is a variation of; the report gives their difference per entity.
+    refines: str = ""
 
     def fit_predict(self, context, config, seed, splits):
         return getattr(import_module(self.module), self.function)(context, config, seed, splits)
@@ -78,4 +80,6 @@ CANDIDATES = {candidate.name: candidate for candidate in (
               "bolt_variants", seeded=False, samples_validation=True),
     Candidate("chronos2", "Chronos-2 (zero-shot)", "pretrained", "AI.Experiments.foundation", "fit_predict",
               "chronos2_variants", seeded=False, samples_validation=True),
+    Candidate("chronos2_finetuned", "Chronos-2 (fine-tuned)", "pretrained", "AI.Experiments.finetuned", "fit_predict",
+              "variants", samples_validation=True, refines="chronos2"),
 )}

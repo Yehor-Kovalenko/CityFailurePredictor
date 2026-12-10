@@ -7,3 +7,7 @@ chronos-forecasting==2.2.2
 transformers>=4.41,<5
 accelerate>=0.34,<2
 einops>=0.7,<1
+# LoRA fine-tuning of Chronos-2 (the chronos2_finetuned candidate). chronos-forecasting 2.2.2 supports
+# peft 0.13 - 0.17; the runs used 0.15.2, added to an existing torch install with
+# `pip install --no-deps peft==0.15.2`.
+peft>=0.13,<0.18
