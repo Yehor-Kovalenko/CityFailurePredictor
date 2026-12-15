@@ -473,6 +473,8 @@ The Decision Service rates every prediction twice and keeps the higher level:
 - **absolute rule** - the same thresholds for every household (`app.decision.thresholds.*`, 1.2 / 1.8 / 2.5 kWh per half hour for the forecast or the upper end of its interval);
 - **relative rule** - the forecast against what this household typically uses in that half hour of the day: HIGH from 2 times, CRITICAL from 3 times the typical value (`app.decision.relative.high-ratio`, `critical-ratio`), only when the forecast is at least `floor-kwh` (1.5 kWh) and the typical value has at least `min-samples` (7) readings behind it. Alerts that only this rule raises are limited to one per household and `cooldown` (6 hours, counted between the predicted half hours); the decision is still stored with its level.
 
+Every alert explains itself against the typical value when there is one with at least `min-samples` readings behind it (and it is not next to nothing): an alert of the relative rule ends with "That is 2.5 times the 0.400 kWh this household typically uses in that half hour", an alert of the absolute rule with "That is 80 % above the typical 1.11 kWh for this time of day" - or "33 % below", which tells the reader that this consumption is nothing unusual for that household.
+
 The typical value comes with the prediction (`predictions[].typicalKwh`, `typicalSamples`): the AI Service keeps, per household and half hour of the day (48 slots, UTC), an exponentially weighted mean of the readings (`typical.smoothing` in `AI/Domain/Resources/Configs/electricity/inference_config.json`). It lives in memory, so **after a restart of the AI Service the relative rule is silent for `min-samples` days**, until every slot has been seen often enough again; the cooldown of the Decision Service is in memory too and starts over after its restart.
 
 The floor was set from measured alert volumes (`AI/Evaluation/ELECTRICITY_ALERT_REPORT.md`, 30 households of `datasets/sample/LCL-June2015v2_0.csv`, shipped model): with a floor of 0.5 kWh the relative rule adds one alert per household and day, 23 times the volume of the absolute rule (0.045 per household and day); with 1.5 kWh both rules together stay at 1.5 times that volume. The price is that the relative rule then rarely raises an alert of its own and mostly raises the severity of alerts the absolute rule raises anyway. A floor of 1.0 kWh with a cooldown of 24 hours gives about one alert per household and week at four times the volume; the report has the numbers for choosing.
@@ -652,6 +654,52 @@ Example use cases:
 * utility maintenance routing
 * logistics optimization
 * city service vehicle scheduling
+
+---
+
+## Live Forecast Quality
+
+The AI Service scores its own forecasts while it runs (`AI/Orchestration/forecast_monitor.py`, one monitor per stream). The yardstick is the naive forecast "next value = last value": a model that does not beat it adds nothing.
+
+A reading is scored only when it is a true pair: the model forecast made for exactly its timestamp exists **and** the previous real reading of the same household / junction is exactly one step older. Readings after a gap, after an interpolated step or delivered twice are not scored. Each household / junction keeps its last `window` pairs and gets `ratio = sum of model errors / sum of naive errors`; the value of the stream is the **median** of those ratios, so large consumers do not decide it. Below 1 the model beats the naive forecast. A household / junction that has not reported for two windows is forgotten, so the median is that of the ones that still report. Everything is kept in memory and starts over after a restart.
+
+`GET /metrics` of the AI Service (Prometheus job `ai-service`, Grafana dashboard *AI Forecast Quality*) serves, per `stream` (`electricity`, `traffic`):
+
+| Metric | Meaning |
+| --- | --- |
+| `ai_forecast_error_ratio` | median ratio of the households / junctions; `NaN` until one of them has `min_pairs` pairs |
+| `ai_forecast_model_mae`, `ai_forecast_naive_mae` | mean absolute error of both forecasts over all pairs in the windows (pooled, for reference) |
+| `ai_forecast_entities_scored` | households / junctions that have a ratio |
+| `ai_forecast_pairs_total` | readings scored since the start |
+| `ai_forecast_fallback_recommended` | 1 while the ratio says the naive forecast would be the better one to publish |
+| `ai_forecast_fallback_active` | 1 while the naive forecast is published |
+
+Settings live in the `monitoring` section of `AI/Domain/Resources/Configs/<electricity|traffic>/inference_config.json`:
+
+| Setting | Electricity | Traffic | Meaning |
+| --- | --- | --- | --- |
+| `window` | 48 | 24 | pairs kept per household / junction (one day) |
+| `min_pairs` | 24 | 12 | pairs a household / junction needs before it has a ratio |
+| `min_entities` | 10 | 2 | households / junctions with a full window that are needed before anything is recommended |
+| `margin` | 0.10 | 0.10 | the fallback is recommended above `1 + margin` and the model again below `1 - margin`; in between nothing changes |
+| `hold_windows` | 7 | 7 | how long the ratio has to stay beyond the bound before the recommendation changes, in windows of the stream (a week) |
+| `fallback_enabled` | false | false | whether a recommendation changes what is published |
+
+The margin alone is not enough: the ratio of a one-day window swings with the week. Replaying January-June 2017 of the traffic data set, the recommendation changed 44 times in 181 days without the hold and not once with it (also with a hold of one window). With the hold two changes are never closer than a week of readings; it is counted in steps of the stream, not on the clock, so a replay that runs faster than real time does not shorten it. While fewer than `min_entities` households / junctions with a full window are reporting, the recommendation keeps the value it has.
+
+### Automatic fallback (built, switched off)
+
+With `"fallback_enabled": true` a recommendation changes what is published: while the fallback is recommended the forecast is the naive one - the predicted value is the last real reading, `modelType` is `persistence-fallback` and `modelVersion` is `naive`. The model keeps being scored in the background, and it is published again once the ratio has stayed below `1 - margin` for the hold. To turn it on, set the flag in the `monitoring` section of the stream's `inference_config.json` and rebuild / restart the AI Service; each stream has its own flag and its own state.
+
+The naive forecast always carries a 95 % interval, because the chart, the Decision Service and the traffic anomaly test read it:
+
+- **electricity** - the reading plus / minus the 95 % quantile of the household's own last 48 naive errors, not below 0. While the household has fewer than 19 pairs it is the wider of its largest error so far and the model's interval. A household with neither keeps the model's forecast: a naive forecast is never published without an interval.
+- **traffic** - the anomaly test is calibrated per forecaster. Scores of the naive forecast never enter the model's calibration window and the other way round; a forecaster that takes over goes on with the scores from the last time it was published. The first time it has none, so its readings are judged by the cold-start rule (`z_threshold`, with the model's standard deviation) until it has `min_calibration` scores of its own, then by the conformal test again. A reading is always compared with the forecast that was published for it.
+
+**What enabling it means with the weights that are shipped now.** The numbers below were measured once, in December 2026, by replaying real data through the pipeline with a producer that only records; the replay scripts are not part of the repository.
+
+- *Electricity* (30 households of `datasets/sample/LCL-June2015v2_0.csv`, 3 000 readings each): the model loses to the naive forecast for 27 of the 30 households (MAE 0.201 against 0.107 kWh, median ratio 1.7), so about eight days after ten households have started to report **the published forecast becomes the naive one and stays that way**. Its interval is honest and therefore wide: it covers 95.9 % of the readings and is 0.79 kWh wide on average, where the model's covers 51 % and is 0.27 kWh wide. The Decision Service raises an alert when the upper end of the interval reaches 1.8 kWh, so on the same readings the forecasts at alert level go from 105 to 6 999 (0.06 to 4.1 per household and day). **Do not enable the electricity fallback before that rule is revisited.**
+- *Traffic* (January-June 2017): pooled over all readings the model is a little worse than the naive forecast (MAE 4.07 against 3.74 vehicles), but only because of the busiest junction (ratio 1.41); on the other three it is better (0.81-0.95), the median is 0.90 and the fallback is never recommended. If it were active, the anomaly test would still work, but less well, because a forecast that repeats the last reading is surprised only by the first hour of a jam and reports the end of a jam that lasted as a `DROP`: with injected anomalies (June 2017, 20 seeds, the protocol of `AI/Evaluation/ANOMALY_REPORT.md`) it finds 41 % of the events instead of 53 %, with 0.25 instead of 0.20 false alarms per junction and day, and its interval covers 96 % of the readings. Switching on 1 June, with the cold-start rule for the first 99 hours, gives the same picture (42 %, 0.23, 97 %).
 
 ---
 

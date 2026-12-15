@@ -4,6 +4,7 @@ import threading
 from datetime import timedelta
 
 from AI.Domain.Algorithms.traffic_anomaly import TrafficAnomalyDetector
+from AI.Orchestration.forecast_monitor import FALLBACK_MODEL_TYPE, ForecastMonitor
 from AI.Orchestration.prediction_event_mapper import PredictionEventMapper, to_java_instant
 from AI.Orchestration.reading_history import ReadingHistory
 
@@ -28,19 +29,30 @@ class TrafficPredictionPipeline:
             detector: TrafficAnomalyDetector,
             history: ReadingHistory | None = None,
             junction_locations: dict | None = None,
+            metrics=None,
     ):
         self.traffic_service = traffic_service
         self.producer = producer
         self.detector = detector
         self.history = history or ReadingHistory(window_size=traffic_service.window_size, step=HOUR)
 
+        raw_config = getattr(traffic_service, "config", {}).get("raw", {})
+
         if junction_locations is None:
-            raw_config = getattr(traffic_service, "config", {}).get("raw", {})
             junction_locations = raw_config.get("junction_locations", {})
 
         self.junction_locations = {str(junction): location for junction, location in junction_locations.items()}
 
-        # junction id -> forecast made for the next expected reading
+        # one day of hours per junction
+        self.monitor = ForecastMonitor.from_settings(
+            "traffic", HOUR, raw_config.get("monitoring"), metrics=metrics,
+            window=24, min_pairs=12, min_entities=2,
+        )
+
+        # Calibration of the naive forecast; made when the fallback is first used.
+        self.fallback_detector: TrafficAnomalyDetector | None = None
+
+        # junction id -> forecast published for the next expected reading
         self._forecasts: dict[str, dict] = {}
 
         # What other threads may read (see latest_forecasts)
@@ -85,18 +97,24 @@ class TrafficPredictionPipeline:
             logger.error("Model returned a non-finite prediction for junction_id=%s; nothing published", junction_id)
             return
 
-        predicted = max(0.0, result["next_prediction"])
+        model_predicted = max(0.0, result["next_prediction"])
+
+        # The model's forecast, or the last reading while the fallback is active.
+        published = self.monitor.forecast_to_publish(
+            junction_id, reading.reading_timestamp, reading.vehicles, result,
+        )
+        predicted = max(0.0, published["next_prediction"])
 
         congestion = {
             "threshold": self.detector.congestion_threshold(junction_id),
             "expected": self.detector.congestion_expected(junction_id, predicted),
         }
 
-        interval = self._interval(junction_id, result, predicted)
+        interval = self._interval(junction_id, published, predicted)
 
         event = PredictionEventMapper.from_traffic_result(
             reading=reading,
-            inference_result=result,
+            inference_result=published,
             observation=observation,
             congestion=congestion,
             interval=interval,
@@ -109,19 +127,19 @@ class TrafficPredictionPipeline:
         # of this reading is compared with the same forecast and the same
         # calibration scores, and is counted once.
         if assessment is not None:
-            self.detector.commit(junction_id, reading.reading_timestamp, assessment)
+            self._detector_of(self._forecasts[junction_id]).commit(junction_id, reading.reading_timestamp, assessment)
 
         self._forecasts[junction_id] = {
-            **result,
+            **published,
             "interval": interval,
-            "made_after_anomaly": self._anomaly_going_on(junction_id, result, observation),
+            "made_after_anomaly": self._anomaly_going_on(junction_id, published, observation),
         }
 
         threshold = congestion["threshold"]
 
         with self._latest_lock:
             self._latest[junction_id] = {
-                "target_timestamp": result["target_timestamp"],
+                "target_timestamp": published["target_timestamp"],
                 "predicted_vehicles": predicted,
                 "congestion_threshold": threshold,
                 "congestion_ratio": predicted / threshold if threshold else None,
@@ -135,6 +153,11 @@ class TrafficPredictionPipeline:
             observation["anomalyType"] if observation else None,
         )
 
+        # The model is scored also while the fallback is published instead.
+        self.monitor.observe(
+            junction_id, reading.reading_timestamp, reading.vehicles, model_predicted, published=published,
+        )
+
     def latest_forecasts(self) -> dict[str, dict]:
         """
         Latest published forecast per junction id: target_timestamp,
@@ -145,8 +168,25 @@ class TrafficPredictionPipeline:
         with self._latest_lock:
             return {junction_id: dict(forecast) for junction_id, forecast in self._latest.items()}
 
+    def _detector_of(self, forecast: dict) -> TrafficAnomalyDetector:
+        """
+        The detector that holds the calibration of the forecaster that made
+        `forecast`. Errors of the model and of the naive forecast are
+        distributed differently, so their scores are never put in one window.
+        A forecaster that takes over goes on with the scores it has from the
+        last time it was published: none at first, so the cold-start rule
+        applies until it has enough of its own.
+        """
+        if forecast["model_type"] != FALLBACK_MODEL_TYPE:
+            return self.detector
+
+        if self.fallback_detector is None:
+            self.fallback_detector = self.detector.empty_copy()
+
+        return self.fallback_detector
+
     def _interval(self, junction_id, result, predicted) -> tuple[float, float] | None:
-        """95 % interval of a forecast: conformal once the junction is warm, else the model's."""
+        """95 % interval of a forecast: conformal once the junction is warm, else the forecaster's own."""
 
         # The same reading again (redelivery): the hour keeps the interval
         # that was published for it the first time.
@@ -156,7 +196,7 @@ class TrafficPredictionPipeline:
             return previous["interval"]
 
         uncertainty = result.get("uncertainty")
-        interval = self.detector.interval(junction_id, predicted)
+        interval = self._detector_of(result).interval(junction_id, predicted)
 
         if interval is None and uncertainty:
             interval = (max(0.0, uncertainty["lower_95"]), max(0.0, uncertainty["upper_95"]))
@@ -193,7 +233,9 @@ class TrafficPredictionPipeline:
         # The verdict as the detector gave it goes to commit(): a reading it
         # flagged stays out of the calibration even when the rule below does
         # not report it, because its forecast was made from the jam.
-        assessment = self.detector.assess(reading.junction_id, reading.vehicles, expected, uncertainty.get("std"))
+        assessment = self._detector_of(forecast).assess(
+            reading.junction_id, reading.vehicles, expected, uncertainty.get("std"),
+        )
         anomaly_type = assessment.anomaly_type
 
         # A forecast made right after a jam expects the jam to go on. Traffic

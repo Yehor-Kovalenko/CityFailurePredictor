@@ -91,6 +91,20 @@ export interface Notification {
   targetTimestamp: string,
   createdAt: string,
 }
+export type RiskLevel = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+
+/** One stored decision of the decision service: the forecast for a half-hour of a household. */
+export interface ForecastPoint {
+  targetTimestamp: string;
+  predictedKwh: number;
+  lowerBoundKwh: number | null;
+  upperBoundKwh: number | null;
+  confidence: number | null;
+  riskLevel: RiskLevel;
+  modelType: string | null;
+  modelVersion: string | null;
+}
+
 export enum EventFeedItemLevel {
   INFO, WARNING, ERROR, CRITICAL
 }
