@@ -110,8 +110,15 @@ public class RouteAuthorizationService {
         /*
          * AI Service
          */
-        if (path.equals("/ai/routes/optimize")) {
+        if (path.equals("/ai/routes/optimize") || path.equals("/ai/routes/replan")) {
             return method == HttpMethod.POST;
+        }
+
+        /*
+         * Decision Service: forecasts of a household, read-only
+         */
+        if (path.startsWith("/decision/households/")) {
+            return method == HttpMethod.GET;
         }
 
         return false;

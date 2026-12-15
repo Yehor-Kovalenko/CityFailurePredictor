@@ -312,6 +312,46 @@ def test_forecast_above_threshold_means_congestion_expected():
     assert producer.events[-1][1]["predictions"][0]["congestionExpected"] is True
 
 
+def test_latest_forecasts_is_a_copy_of_what_was_published():
+    pipeline, _, _ = make_pipeline(service=StubTrafficService(prediction=93.0))
+
+    assert pipeline.latest_forecasts() == {}
+
+    feed(pipeline, [80, 85, 90])
+    snapshot = pipeline.latest_forecasts()
+
+    assert snapshot["1"]["predicted_vehicles"] == 93.0
+    assert snapshot["1"]["congestion_threshold"] == 89.0
+    assert snapshot["1"]["congestion_ratio"] == pytest.approx(93.0 / 89.0)
+    assert snapshot["1"]["target_timestamp"] == T0 + 3 * HOUR
+
+    snapshot["1"]["predicted_vehicles"] = -1
+    assert pipeline.latest_forecasts()["1"]["predicted_vehicles"] == 93.0
+
+
+def test_failed_publish_does_not_change_latest_forecasts():
+    pipeline, _, producer = make_pipeline(producer=RecordingProducer(failures=1))
+
+    with pytest.raises(PredictionPublishError):
+        feed(pipeline, [38, 39, 41])
+
+    assert pipeline.latest_forecasts() == {}
+
+
+def test_detector_factory_ignores_unknown_keys_and_config_is_passed_through():
+    from AI.Domain.Algorithms.traffic_anomaly import build_traffic_detector
+    from AI.Orchestration.config_manager import ConfigManager
+
+    d = build_traffic_detector({"z_threshold": 4.0, "congestion_thresholds": {"1": 50}, "future_key": 1})
+    assert d.z_threshold == 4.0 and d.congestion_threshold("1") == 50.0
+    assert build_traffic_detector(None).z_threshold == 3.0
+
+    manager = ConfigManager()
+    assert manager.resolve("traffic")["raw"]["junction_locations"]["1"] == {"lat": 51.7592, "lon": 19.4559}
+    assert "model" in manager.resolve("electricity")["raw"]
+    assert manager.resolve("vrp")["raw"]["max_customers"] == 150
+
+
 def test_junctions_do_not_share_history_or_forecasts():
     pipeline, service, producer = make_pipeline()
 

@@ -8,5 +8,21 @@
   "coef_urgency": 2.0,
   "tabu_max_iterations": 30,
   "tabu_tenure": 10,
-  "max_customers": 150
+  "max_customers": 150,
+
+  "objective": {
+    "priority_weight": 0.5,
+    "vehicle_cost_round_trips": 4.0
+  },
+
+  "traffic": {
+    "k": 1.0,
+    "ratio_free": 0.5,
+    "c_max": 1.5,
+    "radius_km": 0.5
+  },
+
+  "local_search": {
+    "neighbours": 10
+  }
 }
