@@ -468,6 +468,15 @@ The AI Service consumes raw electricity measurements from Kafka, performs infere
 
 Generated predictions are automatically evaluated by the Decision Service. High-risk predictions result in alert creation and notification generation.
 
+The Decision Service rates every prediction twice and keeps the higher level:
+
+- **absolute rule** - the same thresholds for every household (`app.decision.thresholds.*`, 1.2 / 1.8 / 2.5 kWh per half hour for the forecast or the upper end of its interval);
+- **relative rule** - the forecast against what this household typically uses in that half hour of the day: HIGH from 2 times, CRITICAL from 3 times the typical value (`app.decision.relative.high-ratio`, `critical-ratio`), only when the forecast is at least `floor-kwh` (1.5 kWh) and the typical value has at least `min-samples` (7) readings behind it. Alerts that only this rule raises are limited to one per household and `cooldown` (6 hours, counted between the predicted half hours); the decision is still stored with its level.
+
+The typical value comes with the prediction (`predictions[].typicalKwh`, `typicalSamples`): the AI Service keeps, per household and half hour of the day (48 slots, UTC), an exponentially weighted mean of the readings (`typical.smoothing` in `AI/Domain/Resources/Configs/electricity/inference_config.json`). It lives in memory, so **after a restart of the AI Service the relative rule is silent for `min-samples` days**, until every slot has been seen often enough again; the cooldown of the Decision Service is in memory too and starts over after its restart.
+
+The floor was set from measured alert volumes (`AI/Evaluation/ELECTRICITY_ALERT_REPORT.md`, 30 households of `datasets/sample/LCL-June2015v2_0.csv`, shipped model): with a floor of 0.5 kWh the relative rule adds one alert per household and day, 23 times the volume of the absolute rule (0.045 per household and day); with 1.5 kWh both rules together stay at 1.5 times that volume. The price is that the relative rule then rarely raises an alert of its own and mostly raises the severity of alerts the absolute rule raises anyway. A floor of 1.0 kWh with a cooldown of 24 hours gives about one alert per household and week at four times the volume; the report has the numbers for choosing.
+
 ---
 
 # 🚦 Traffic Forecasting and Anomaly Detection
@@ -496,10 +505,24 @@ For every reading the AI Service forecasts the next hour for that junction with 
 
 | Signal | Meaning |
 | :--- | :--- |
-| `observation.anomaly` + `anomalyType` | The measured volume is far from the forecast made for that hour: `SURGE` (an unexpected jam) or `DROP` (traffic stopped arriving). "Far" is at least `z_threshold` forecast standard deviations and at least `min_relative_deviation` of the expected value. |
+| `observation.anomaly` + `anomalyType` | The measured volume is far from the forecast made for that hour: `SURGE` (an unexpected jam) or `DROP` (traffic stopped arriving). |
 | `predictions[].congestionExpected` | The forecast for the next hour reaches the congestion threshold of the junction. |
 
-Thresholds live in `AI/Domain/Resources/Configs/traffic/inference_config.json` (`anomaly` section). The Decision Service turns the signals into `TRAFFIC_ANOMALY_SURGE`, `TRAFFIC_ANOMALY_DROP` and `TRAFFIC_CONGESTION_EXPECTED` alerts; expected congestion is alerted once when it starts.
+"Far" is decided per junction by an online conformal test (`AI/Domain/Algorithms/traffic_anomaly.py`):
+
+- the score of a reading is `|observed - expected| / max(expected, scale_floor)`, so a junction with 8 vehicles an hour and one with 70 are measured on the same relative scale;
+- the score is compared with the last `window` scores of the same junction: `p = (1 + number of scores >= this one) / (n + 1)`. The reading is an anomaly when `p <= alpha` **and** it is at least `min_relative_deviation` of the expected value away;
+- the score of a flagged reading is left out of the window, so one jam does not hide the next. After `max_consecutive_excluded` flagged readings in a row, or when the share `max_excluded_share` (default: `alpha`) of the window has been left out, scores are added again: a lasting change of level is absorbed, and the share of ordinary readings with `p <= alpha` stays bounded at about `alpha + max_excluded_share` instead of creeping up;
+- a reading in the opposite direction right after an anomaly is the end of that anomaly, not a new one;
+- until a junction has `ceil(1/alpha) - 1` scores (`min_calibration`) the old rule is used: at least `z_threshold` forecast standard deviations (one constant stored with the weights) and `min_relative_deviation` away. `observation.detector` says which rule judged the reading (`conformal` or `zscore`), `observation.pValue` is the conformal p-value.
+
+Without real anomalies about `24 * alpha` readings per junction and day get `p <= alpha` (at most about `24 * (alpha + max_excluded_share)` while the full share of scores is being left out); `min_relative_deviation` removes those that are too small to matter. The p-value is exact only if forecast errors are exchangeable, which hourly traffic is not, so the rate is measured rather than assumed.
+
+Once a junction is warm, the published 95 % interval of the forecast is `expected ± q95 * max(expected, scale_floor)`, where `q95` is the conformal 95 % quantile of the calibration scores, instead of the constant standard deviation. The detector state lives in memory: after a restart every junction starts with the old rule again.
+
+The defaults (`alpha` = 0.01, `window` = 720 hours, `scale_floor` = 5 vehicles) were chosen on March-May 2017 and checked on June 2017 by replaying the data set through the real pipeline with injected anomalies: `AI/Evaluation/ANOMALY_REPORT.md` (`python -m AI.Evaluation.traffic_anomaly_evaluation --data-path <traffic.csv>`). In that one test month the conformal detector found injected anomalies about as often as the old rule when everything is pooled (no difference that stands out from the variation between seeds), but not the same ones: it found fewer of the moderate ones (×1.5: 60 % → 38 % of the events, ×0.25: 77 % → 64 %) and more of the large ones (×3: 94 % → 100 %, traffic that stops: 87 % → 96 %), and more on the quiet junction 4 and fewer on the busy junction 1. It raised fewer false alarms (0.20 instead of 0.28 per junction and day) and its 95 % interval covered 97 % of the readings instead of 73 %. With `alpha` = 0.01 about 0.24 readings per junction and day are expected to have `p <= alpha` when nothing is wrong; 0.21 were measured.
+
+Settings live in `AI/Domain/Resources/Configs/traffic/inference_config.json` (`anomaly` section; `"method": "zscore"` switches the conformal test off). `junction_locations` in the same file gives every forecast its `junctionLocation`. The Decision Service turns the signals into `TRAFFIC_ANOMALY_SURGE`, `TRAFFIC_ANOMALY_DROP` and `TRAFFIC_CONGESTION_EXPECTED` alerts; expected congestion is alerted once when it starts.
 
 ```json
 {
@@ -507,16 +530,22 @@ Thresholds live in `AI/Domain/Resources/Configs/traffic/inference_config.json` (
   "generatedAt": "2017-03-06T09:00:02Z", "modelType": "xgboost", "modelVersion": "2026-06-14_13-36-24",
   "observation": {
     "timestamp": "2017-03-06T09:00:00Z", "vehicles": 95.0, "expectedVehicles": 27.7,
-    "lowerBoundVehicles": 22.8, "upperBoundVehicles": 32.7,
-    "anomaly": true, "anomalyType": "SURGE", "anomalyScore": 26.658
+    "lowerBoundVehicles": 14.1, "upperBoundVehicles": 41.3,
+    "anomaly": true, "anomalyType": "SURGE", "anomalyScore": 26.658,
+    "pValue": 0.001387, "detector": "conformal"
   },
   "predictions": [{
     "targetTimestamp": "2017-03-06T10:00:00Z", "predictedVehicles": 73.9, "confidence": 0.95,
-    "lowerBoundVehicles": 68.9, "upperBoundVehicles": 78.8,
-    "congestionThreshold": 30.0, "congestionExpected": true
+    "lowerBoundVehicles": 37.7, "upperBoundVehicles": 110.1,
+    "congestionThreshold": 30.0, "congestionExpected": true,
+    "junctionLocation": {"lat": 51.7694, "lon": 19.4671}
   }]
 }
 ```
+
+When a `TRAFFIC_ANOMALY_SURGE` or `TRAFFIC_ANOMALY_DROP` alert is raised for a junction with a `junctionLocation`, the Decision Service asks the Incident Service for the incidents people reported (`GET /incidents/all`, Feign over mutual TLS like the Reporting Service) and counts the open ones (`OPEN`, `IN_PROGRESS`) within `app.decision.traffic.incident-lookup.radius-km` (1 km, great-circle distance; incident coordinates are `x` = latitude, `y` = longitude). The alert message ends with `N reported incident(s) within 1.0 km.` and one or more make the alert `CRITICAL`. The lookup is an extra and cannot hold an alert up: one attempt with a connect and a read timeout of `timeout-ms` (1500, passed with the call), no retry; on any failure the alert goes out without the sentence and the Incident Service is not asked again for `pause-after-failure` (30 s). An incident whose coordinates cannot be read is logged and not counted. `app.decision.traffic.incident-lookup.enabled=false` switches the lookup off and no client is created.
+
+`anomalyScore` keeps its meaning (signed distance from the forecast in forecast standard deviations). `pValue` is `null` while the old rule is in use, `junctionLocation` is `null` for a junction without coordinates in the config.
 
 `observation` is `null` when there was no forecast for the hour of the reading (the first readings of a junction, or after a gap).
 

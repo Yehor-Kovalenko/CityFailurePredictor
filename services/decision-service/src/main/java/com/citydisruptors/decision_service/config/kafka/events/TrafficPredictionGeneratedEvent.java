@@ -43,7 +43,28 @@ public record TrafficPredictionGeneratedEvent(
             Double lowerBoundVehicles,
             Double upperBoundVehicles,
             Double congestionThreshold,
-            Boolean congestionExpected
+            Boolean congestionExpected,
+            JunctionLocation junctionLocation
+    ) {
+        public Forecast(
+                Instant targetTimestamp,
+                Double predictedVehicles,
+                Double confidence,
+                Double lowerBoundVehicles,
+                Double upperBoundVehicles,
+                Double congestionThreshold,
+                Boolean congestionExpected
+        ) {
+            this(targetTimestamp, predictedVehicles, confidence, lowerBoundVehicles, upperBoundVehicles,
+                    congestionThreshold, congestionExpected, null);
+        }
+    }
+
+    /** Where the junction is; null when the AI service has no coordinates for it. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record JunctionLocation(
+            Double lat,
+            Double lon
     ) {
     }
 }

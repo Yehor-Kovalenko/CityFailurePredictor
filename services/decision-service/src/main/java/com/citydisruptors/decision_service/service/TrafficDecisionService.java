@@ -3,10 +3,12 @@ package com.citydisruptors.decision_service.service;
 import com.citydisruptors.decision_service.config.kafka.events.AlertCreatedEvent;
 import com.citydisruptors.decision_service.config.kafka.events.TrafficPredictionGeneratedEvent;
 import com.citydisruptors.decision_service.config.kafka.events.TrafficPredictionGeneratedEvent.Forecast;
+import com.citydisruptors.decision_service.config.kafka.events.TrafficPredictionGeneratedEvent.JunctionLocation;
 import com.citydisruptors.decision_service.config.kafka.events.TrafficPredictionGeneratedEvent.Observation;
 import com.citydisruptors.decision_service.config.kafka.producers.AlertProducer;
 import com.citydisruptors.decision_service.entity.RiskLevel;
 import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -15,6 +17,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -30,6 +34,10 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>Alert ids are derived from the junction, the kind of alert and the hour, so a
  * redelivered prediction produces the same id and the notification service drops it.</p>
+ *
+ * <p>An anomaly alert of a junction with known coordinates also says how many open
+ * incidents people reported nearby; one or more make it CRITICAL. When the incident
+ * service cannot be asked, the alert goes out without that sentence.</p>
  */
 @Service
 public class TrafficDecisionService {
@@ -42,22 +50,36 @@ public class TrafficDecisionService {
 
     private final AlertProducer alertProducer;
     private final MeterRegistry registry;
+    private final NearbyIncidentLookup incidentLookup;
 
     private final double criticalAnomalyScore;
     private final double criticalCongestionRatio;
 
     private final Map<String, Boolean> congestionActive = new ConcurrentHashMap<>();
 
+    @Autowired
     public TrafficDecisionService(
             AlertProducer alertProducer,
             MeterRegistry registry,
             @Value("${app.decision.traffic.critical-anomaly-score:6.0}") double criticalAnomalyScore,
-            @Value("${app.decision.traffic.critical-congestion-ratio:1.25}") double criticalCongestionRatio
+            @Value("${app.decision.traffic.critical-congestion-ratio:1.25}") double criticalCongestionRatio,
+            NearbyIncidentLookup incidentLookup
     ) {
         this.alertProducer = alertProducer;
         this.registry = registry;
         this.criticalAnomalyScore = criticalAnomalyScore;
         this.criticalCongestionRatio = criticalCongestionRatio;
+        this.incidentLookup = incidentLookup;
+    }
+
+    /** Without the incident lookup. */
+    public TrafficDecisionService(
+            AlertProducer alertProducer,
+            MeterRegistry registry,
+            double criticalAnomalyScore,
+            double criticalCongestionRatio
+    ) {
+        this(alertProducer, registry, criticalAnomalyScore, criticalCongestionRatio, null);
     }
 
     public List<AlertCreatedEvent> evaluate(TrafficPredictionGeneratedEvent event) {
@@ -131,6 +153,21 @@ public class TrafficDecisionService {
                 observation.expectedVehicles()
         );
 
+        OptionalInt nearbyIncidents = incidentsNear(event);
+
+        if (nearbyIncidents.isPresent()) {
+            message += String.format(
+                    Locale.ROOT,
+                    " %d reported incident(s) within %.1f km.",
+                    nearbyIncidents.getAsInt(),
+                    incidentLookup.radiusKm()
+            );
+
+            if (nearbyIncidents.getAsInt() >= 1) {
+                severity = RiskLevel.CRITICAL;
+            }
+        }
+
         return alert(
                 event,
                 surge ? ALERT_SURGE : ALERT_DROP,
@@ -140,6 +177,31 @@ public class TrafficDecisionService {
                 null,
                 observation.timestamp()
         );
+    }
+
+    /** Open incidents reported near the junction; empty when the place or the answer is unknown. */
+    private OptionalInt incidentsNear(TrafficPredictionGeneratedEvent event) {
+        if (incidentLookup == null || event.predictions() == null) {
+            return OptionalInt.empty();
+        }
+
+        return event.predictions().stream()
+                .filter(Objects::nonNull)
+                .map(Forecast::junctionLocation)
+                .filter(location -> location != null && location.lat() != null && location.lon() != null)
+                .findFirst()
+                .map(location -> lookUp(event, location))
+                .orElseGet(OptionalInt::empty);
+    }
+
+    private OptionalInt lookUp(TrafficPredictionGeneratedEvent event, JunctionLocation location) {
+        try {
+            return incidentLookup.countOpenIncidentsNear(location.lat(), location.lon());
+        } catch (RuntimeException ex) {
+            // The lookup handles its own failures; this is the last line of defence for the alert.
+            registry.counter("decision.traffic.incident.lookup.failed").increment();
+            return OptionalInt.empty();
+        }
     }
 
     private AlertCreatedEvent congestionAlert(TrafficPredictionGeneratedEvent event, Forecast forecast) {
